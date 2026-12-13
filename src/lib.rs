@@ -40,6 +40,24 @@ const PLATFORMS: &[&str] = &[
     "MacOS",
     "Windows",
 ];
+const MODULE_COMMANDS: &[(&str, &str, &str)] = &[
+    ("build", "Build", "kotlin build --module <module>"),
+    ("run", "Run", "kotlin run --module <module>"),
+    ("test", "Test", "kotlin test --include-module <module>"),
+    ("check", "Check", "kotlin check --module <module>"),
+    (
+        "show-settings",
+        "Show effective settings",
+        "kotlin show settings --module <module>",
+    ),
+];
+const PROJECT_COMMANDS: &[(&str, &str, &str)] = &[
+    ("clean", "Clean", "kotlin clean"),
+    ("show-modules", "Show modules", "kotlin show modules"),
+    ("update", "Update CLI", "kotlin update"),
+    ("install", "Installation help", "kotlin-toolchain.org"),
+    ("find-dependency", "Find dependency", "Search klibs.io"),
+];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct ModuleInfo {
@@ -176,7 +194,7 @@ impl Views for KotlinToolchain {
             Vec::new()
         });
         let selected = selected_module();
-        let mut items = Vec::with_capacity(modules.len() + 14);
+        let mut items = Vec::with_capacity(modules.len() * (MODULE_COMMANDS.len() + 1) + 8);
 
         items.push(
             TreeItem::new("modules", "Modules")
@@ -196,12 +214,22 @@ impl Views for KotlinToolchain {
             } else {
                 module.name.clone()
             };
+            let module_key = format!("module:{}", module.name);
             items.push(
-                TreeItem::new(&format!("module:{}", module.name), &label)
+                TreeItem::new(&module_key, &label)
                     .parent("modules")
                     .icon("module")
-                    .detail(&module.product),
+                    .detail(&module.product)
+                    .expandable(true),
             );
+            for (key, label, detail) in MODULE_COMMANDS {
+                items.push(
+                    TreeItem::new(&module_command_key(&module.name, key), *label)
+                        .parent(&module_key)
+                        .icon("run")
+                        .detail(&detail.replace("<module>", &module.name)),
+                );
+            }
         }
 
         items.push(
@@ -209,31 +237,12 @@ impl Views for KotlinToolchain {
                 .icon("folder")
                 .expandable(true),
         );
-        for (key, label, detail) in [
-            ("build", "Build", "kotlin build [--module <module>]"),
-            ("run", "Run", "kotlin run [--module <module>]"),
-            (
-                "test",
-                "Test",
-                "kotlin test [--include-module <module>]",
-            ),
-            ("check", "Check", "kotlin check [--module <module>]"),
-            ("clean", "Clean", "kotlin clean"),
-            ("show-modules", "Show modules", "kotlin show modules"),
-            (
-                "show-settings",
-                "Show effective settings",
-                "kotlin show settings [--module <module>]",
-            ),
-            ("update", "Update CLI", "kotlin update"),
-            ("install", "Installation help", "kotlin-toolchain.org"),
-            ("find-dependency", "Find dependency", "Search klibs.io"),
-        ] {
+        for (key, label, detail) in PROJECT_COMMANDS {
             items.push(
-                TreeItem::new(&format!("command:{key}"), label)
+                TreeItem::new(&format!("command:{key}"), *label)
                     .parent("commands")
                     .icon("run")
-                    .detail(detail),
+                    .detail(*detail),
             );
         }
 
@@ -283,6 +292,9 @@ impl Views for KotlinToolchain {
             ViewEvent::Activate(key) => {
                 if let Some(module) = key.strip_prefix("module:") {
                     storage::set(SELECTED_MODULE_KEY, module)?;
+                } else if let Some((module, command)) = parse_module_command(&key) {
+                    storage::set(SELECTED_MODULE_KEY, module)?;
+                    run_kotlin_command(command, Some(module), ctx)?;
                 } else if let Some(command) = key.strip_prefix("command:") {
                     if command == "find-dependency" {
                         host::reveal_view(DEPENDENCY_VIEW_ID)?;
@@ -413,6 +425,16 @@ fn command_args(id: &str, module: Option<&str>) -> Vec<String> {
         args.push(module.into());
     }
     args
+}
+
+fn module_command_key(module: &str, command: &str) -> String {
+    format!("module-command:{module}:{command}")
+}
+
+fn parse_module_command(key: &str) -> Option<(&str, &str)> {
+    let value = key.strip_prefix("module-command:")?;
+    let (module, command) = value.rsplit_once(':')?;
+    Some((module, command))
 }
 
 fn module_flag(id: &str) -> &'static str {
@@ -590,6 +612,7 @@ fn render_dependency_view() -> Result<View, Error> {
         .unwrap_or_else(|| "form".into());
     if mode == "results" {
         let results = load_dependencies();
+        let selected = selected_dependency_index();
         let body = if results.is_empty() {
             Body::Message("No dependencies found; run a search first".into())
         } else {
@@ -597,19 +620,106 @@ fn render_dependency_view() -> Result<View, Error> {
                 .iter()
                 .enumerate()
                 .map(|(index, dependency)| {
-                    TreeItem::new(&format!("dep:{index}"), &dependency.artifact_id)
-                        .icon("package")
-                        .detail(&dependency_detail(dependency))
+                    let marker = if Some(index) == selected { "* " } else { "" };
+                    TreeItem::new(
+                        &format!("dep:{index}"),
+                        &format!("{marker}{}", dependency.artifact_id),
+                    )
+                    .icon("package")
+                    .detail(&dependency_detail(dependency))
                 })
                 .collect();
             Body::Tree(items)
         };
+        let status = match selected.and_then(|index| results.get(index)) {
+            Some(dependency) => format!(
+                "Selected: {} · {} result(s)",
+                dependency.artifact_id,
+                results.len()
+            ),
+            None => format!("{} dependencies from klibs.io", results.len()),
+        };
         return Ok(View::new(body)
             .button(Button::new("search", "Search").icon("search"))
             .button(Button::new("edit", "Edit query").icon("edit"))
-            .button(Button::new("copy", "Copy first").icon("copy"))
-            .button(Button::new("docs", "klibs.io").icon("help"))
-            .status(&format!("{} dependencies from klibs.io", results.len())));
+            .button(Button::new("copy", "Copy selected").icon("copy"))
+            .button(Button::new("open-klibs", "Open on klibs.io").icon("help"))
+            .status(&status));
+    }
+
+    if mode == "detail" {
+        let results = load_dependencies();
+        let Some(dependency) = resolve_dependency(&results, selected_dependency_index()) else {
+            return Ok(View::message("No dependency selected")
+                .button(Button::new("back", "Back to results").icon("undo"))
+                .button(Button::new("search", "Search").icon("search")));
+        };
+        let mut items = vec![
+            TreeItem::new("detail", "Dependency details")
+                .icon("package")
+                .expandable(true),
+        ];
+        items.push(
+            TreeItem::new("detail-coordinate", "Coordinate")
+                .parent("detail")
+                .icon("copy")
+                .detail(&dependency_coordinate(dependency)),
+        );
+        items.push(
+            TreeItem::new("detail-version", "Latest version")
+                .parent("detail")
+                .icon("info")
+                .detail(&dependency.version),
+        );
+        if !dependency.license.is_empty() {
+            items.push(
+                TreeItem::new("detail-license", "License")
+                    .parent("detail")
+                    .icon("info")
+                    .detail(&dependency.license),
+            );
+        }
+        if !dependency.description.is_empty() {
+            items.push(
+                TreeItem::new("detail-description", "Description")
+                    .parent("detail")
+                    .icon("info")
+                    .detail(&short_text(&dependency.description, 240)),
+            );
+        }
+        items.push(
+            TreeItem::new("detail-platforms", "Platforms")
+                .parent("detail")
+                .icon("folder")
+                .expandable(true),
+        );
+        if dependency.platforms.is_empty() {
+            items.push(
+                TreeItem::new("platform-any", "Any")
+                    .parent("detail-platforms")
+                    .icon("info"),
+            );
+        } else {
+            for platform in &dependency.platforms {
+                items.push(
+                    TreeItem::new(&format!("platform:{platform}"), platform)
+                        .parent("detail-platforms")
+                        .icon("module"),
+                );
+            }
+        }
+        items.push(
+            TreeItem::new("detail-source", "Source")
+                .parent("detail")
+                .icon("github")
+                .detail(&dependency.scm_link),
+        );
+        return Ok(View::new(Body::Tree(items))
+            .button(Button::new("back", "Back to results").icon("undo"))
+            .button(Button::new("copy", "Copy selected").icon("copy"))
+            .button(Button::new("open-klibs", "Open on klibs.io").icon("help"))
+            .button(Button::new("search", "Search").icon("search"))
+            .status(&format!("{} · klibs.io", dependency_coordinate(dependency))));
     }
 
     let query = stored_dependency_query();
@@ -638,16 +748,15 @@ fn handle_dependency_view(event: ViewEvent) -> Result<(), Error> {
                 search_dependencies()?;
             }
             "edit" => storage::set(DEP_MODE_KEY, "form")?,
-            "copy" => {
-                if let Some(dependency) = load_dependencies().first() {
-                    copy_dependency(dependency)?;
-                } else {
-                    host::notify(
-                        NotificationLevel::Warning,
-                        "Dependency search",
-                        "No result to copy",
-                    );
-                }
+            "back" => storage::set(DEP_MODE_KEY, "results")?,
+            "copy" => copy_selected_dependency()?,
+            "open-klibs" => {
+                let results = load_dependencies();
+                let dependency = resolve_dependency(&results, selected_dependency_index());
+                let url = dependency
+                    .map(|dependency| klibs_project_url(dependency))
+                    .unwrap_or_else(|| KLIBS_URL.into());
+                host::open_url(&url)?;
             }
             "docs" => host::open_url(KLIBS_URL)?,
             _ => {}
@@ -660,17 +769,19 @@ fn handle_dependency_view(event: ViewEvent) -> Result<(), Error> {
             }
             return Ok(());
         }
+        ViewEvent::Select(key) => {
+            if let Some(index) = dependency_index(&key) {
+                storage::set(DEP_SELECTED_KEY, &index.to_string())?;
+            }
+            return Ok(());
+        }
         ViewEvent::Activate(key) => {
-            if let Some(index) = key
-                .strip_prefix("dep:")
-                .and_then(|value| value.parse::<usize>().ok())
-            {
-                if let Some(dependency) = load_dependencies().get(index) {
-                    copy_dependency(dependency)?;
-                }
+            if let Some(index) = dependency_index(&key) {
+                storage::set(DEP_SELECTED_KEY, &index.to_string())?;
+                storage::set(DEP_MODE_KEY, "detail")?;
             }
         }
-        _ => {}
+        _ => return Ok(()),
     }
     host::refresh_view(DEPENDENCY_VIEW_ID);
     Ok(())
@@ -725,6 +836,7 @@ fn search_dependencies() -> Result<usize, Error> {
         &dependencies_to_json(&dependencies).to_string(),
     )?;
     storage::set(DEP_MODE_KEY, "results")?;
+    storage::set(DEP_SELECTED_KEY, "0")?;
 
     let channel = output_channel();
     let _ = host::output_clear(&channel);
@@ -777,6 +889,63 @@ fn stored_dependency_platform() -> String {
     }
 }
 
+fn dependency_index(key: &str) -> Option<usize> {
+    key.strip_prefix("dep:")
+        .and_then(|value| value.parse::<usize>().ok())
+}
+
+fn selected_dependency_index() -> Option<usize> {
+    storage::get(DEP_SELECTED_KEY)
+        .ok()
+        .flatten()
+        .and_then(|value| value.parse::<usize>().ok())
+}
+
+fn resolve_dependency<'a>(
+    dependencies: &'a [DependencyResult],
+    selected: Option<usize>,
+) -> Option<&'a DependencyResult> {
+    selected
+        .and_then(|index| dependencies.get(index))
+        .or_else(|| dependencies.first())
+}
+
+fn copy_selected_dependency() -> Result<(), Error> {
+    let results = load_dependencies();
+    match resolve_dependency(&results, selected_dependency_index()) {
+        Some(dependency) => copy_dependency(dependency),
+        None => {
+            host::notify(
+                NotificationLevel::Warning,
+                "Dependency search",
+                "No result to copy",
+            );
+            Ok(())
+        }
+    }
+}
+
+fn short_text(text: &str, limit: usize) -> String {
+    if text.chars().count() <= limit {
+        text.to_string()
+    } else {
+        let short: String = text.chars().take(limit.saturating_sub(1)).collect();
+        format!("{short}…")
+    }
+}
+
+fn klibs_project_url(dependency: &DependencyResult) -> String {
+    let Some(path) = dependency.scm_link.strip_prefix("https://github.com/") else {
+        return KLIBS_URL.into();
+    };
+    let path = path.trim_end_matches('/').trim_end_matches(".git");
+    if path.is_empty() || path.matches('/').count() < 1 {
+        KLIBS_URL.into()
+    } else {
+        format!("https://klibs.io/project/{path}")
+    }
+}
+
 fn dependency_coordinate(dependency: &DependencyResult) -> String {
     format!(
         "{}:{}:{}",
@@ -793,7 +962,7 @@ fn dependency_detail(dependency: &DependencyResult) -> String {
     format!(
         "{} · {} · {}",
         dependency_coordinate(dependency),
-        dependency.version,
+        short_text(&dependency.description, 90),
         platforms
     )
 }
@@ -847,6 +1016,11 @@ fn parse_dependencies(text: &str) -> Result<Vec<DependencyResult>, Error> {
                 .unwrap_or("")
                 .into(),
             platforms,
+            license: item
+                .get("licenseName")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .into(),
             scm_link: item
                 .get("scmLink")
                 .and_then(Value::as_str)
@@ -870,6 +1044,7 @@ fn dependencies_to_json(dependencies: &[DependencyResult]) -> Value {
                 "artifactId": dependency.artifact_id,
                 "latestVersion": dependency.version,
                 "description": dependency.description,
+                "licenseName": dependency.license,
                 "scmLink": dependency.scm_link,
                 "targetGroups": groups,
             })
@@ -911,14 +1086,46 @@ mod tests {
     #[test]
     fn builds_cli_arguments() {
         assert_eq!(command_args("build", None), vec!["build"]);
-        assert_eq!(command_args("run", Some("app")), vec!["run", "-m", "app"]);
+        assert_eq!(
+            command_args("build", Some("app")),
+            vec!["build", "--module", "app"]
+        );
+        assert_eq!(
+            command_args("run", Some("app")),
+            vec!["run", "--module", "app"]
+        );
+        assert_eq!(
+            command_args("test", Some("app")),
+            vec!["test", "--include-module", "app"]
+        );
+        assert_eq!(
+            command_args("check", Some("app")),
+            vec!["check", "--module", "app"]
+        );
         assert_eq!(
             command_args("show-settings", Some("shared")),
-            vec!["show", "settings", "-m", "shared"]
+            vec!["show", "settings", "--module", "shared"]
         );
         assert_eq!(command_args("show-modules", None), vec!["show", "modules"]);
+        assert!(supports_module_flag("build"));
         assert!(supports_module_flag("run"));
-        assert!(!supports_module_flag("build"));
+        assert!(supports_module_flag("test"));
+        assert!(supports_module_flag("check"));
+        assert!(supports_module_flag("show-settings"));
+        assert!(!supports_module_flag("clean"));
+    }
+
+    #[test]
+    fn parses_module_command_keys() {
+        let key = module_command_key("feature:app", "test");
+        assert_eq!(parse_module_command(&key), Some(("feature:app", "test")));
+        assert_eq!(parse_module_command("module:app"), None);
+        assert_eq!(parse_module_command("module-command:app"), None);
+        let (module, command) = parse_module_command(&key).unwrap();
+        assert_eq!(
+            command_args(command, Some(module)),
+            vec!["test", "--include-module", "feature:app"]
+        );
     }
 
     #[test]
@@ -954,6 +1161,7 @@ mod tests {
                 "artifactId": "ktor-client-core",
                 "description": "Ktor client core",
                 "latestVersion": "3.4.4",
+                "licenseName": "Apache-2.0",
                 "scmLink": "https://github.com/ktorio/ktor",
                 "targetGroups": {"JVM": [], "IOS": ["ios_arm64"]}
             }
@@ -965,6 +1173,7 @@ mod tests {
             "io.ktor:ktor-client-core:3.4.4"
         );
         assert_eq!(dependencies[0].platforms, vec!["IOS", "JVM"]);
+        assert_eq!(dependencies[0].license, "Apache-2.0");
     }
 
     #[test]
@@ -975,9 +1184,55 @@ mod tests {
             version: "1.9.0".into(),
             description: "Compose runtime".into(),
             platforms: vec!["JVM".into(), "Wasm".into()],
+            license: "Apache-2.0".into(),
             scm_link: "https://github.com/JetBrains/compose-multiplatform".into(),
         }];
         let json = dependencies_to_json(&dependencies).to_string();
         assert_eq!(parse_dependencies(&json).unwrap(), dependencies);
+    }
+
+    #[test]
+    fn resolves_selected_dependency() {
+        let dependencies = vec![
+            DependencyResult {
+                group_id: "io.ktor".into(),
+                artifact_id: "ktor-client-core".into(),
+                version: "3.4.4".into(),
+                description: "Ktor client core".into(),
+                platforms: vec!["JVM".into()],
+                license: "Apache-2.0".into(),
+                scm_link: "https://github.com/ktorio/ktor".into(),
+            },
+            DependencyResult {
+                group_id: "org.jetbrains.compose".into(),
+                artifact_id: "runtime".into(),
+                version: "1.9.0".into(),
+                description: "Compose runtime".into(),
+                platforms: vec!["JVM".into()],
+                license: "Apache-2.0".into(),
+                scm_link: "https://github.com/JetBrains/compose-multiplatform".into(),
+            },
+        ];
+        assert_eq!(dependency_index("dep:1"), Some(1));
+        assert_eq!(dependency_index("dep:bad"), None);
+        assert_eq!(
+            resolve_dependency(&dependencies, Some(1))
+                .map(|dependency| dependency.artifact_id.as_str()),
+            Some("runtime")
+        );
+        assert_eq!(
+            resolve_dependency(&dependencies, Some(99))
+                .map(|dependency| dependency.artifact_id.as_str()),
+            Some("ktor-client-core")
+        );
+        assert_eq!(
+            resolve_dependency(&dependencies, None)
+                .map(|dependency| dependency.artifact_id.as_str()),
+            Some("ktor-client-core")
+        );
+        assert_eq!(
+            klibs_project_url(&dependencies[0]),
+            "https://klibs.io/project/ktorio/ktor"
+        );
     }
 }

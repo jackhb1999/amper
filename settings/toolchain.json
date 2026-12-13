@@ -14,8 +14,8 @@
     },
     "includeModuleFlag": {
       "type": "boolean",
-      "title": "Pass the selected module with -m",
-      "description": "When a module is selected, add -m <module> to run, test, check, and show settings. Disable this if your CLI version does not support -m for a command.",
+      "title": "Pass the selected module to Kotlin CLI",
+      "description": "When a module is selected, add --module <module> to build, run, check, and show settings, or --include-module <module> to test. Disable this if your CLI version does not support module selection for a command.",
       "default": true
     },
     "dependencyLimit": {

@@ -1,6 +1,6 @@
 id = "jackhb1999.amper"
 name = "Kotlin Toolchain"
-version = "0.1.1"
+version = "0.1.2"
 description = """
 ### English
 Work with Kotlin Toolchain projects from OpenIDEA.
@@ -25,6 +25,20 @@ Work with Kotlin Toolchain projects from OpenIDEA.
 authors = ["jackhb1999"]
 license = "MIT"
 change-notes = """
+## 0.1.2
+
+### English
+- Group build, run, test, check, and show settings under each detected module; keep only project-level commands in the Commands node.
+- Pass the selected module to build, run, test, check, and show settings using the CLI's correct module flag.
+- Replace the build and test toolbar icons with task-relevant icons.
+- Show richer dependency results with a detail view, selection state, and a Copy selected action for the current coordinate.
+
+### 中文
+- 将构建、运行、测试、检查和显示有效配置放到每个已识别模块下；“命令”节点只保留与模块无关的命令。
+- 选择模块后，使用各命令正确的模块参数将其传递给构建、运行、测试、检查和显示设置。
+- 更换构建与测试工具栏图标，使其与功能一致。
+- 依赖搜索结果展示更多信息，支持查看详情、标记选中项，并复制当前选中依赖的坐标。
+
 ## 0.1.1
 
 ### English
