@@ -1,0 +1,33 @@
+Kotlin Toolchain OpenIDEA Plugin
+Copyright 2026 jackhb1999
+
+This plugin is licensed under the MIT License; see LICENSE.
+
+Apache-2.0 components
+---------------------
+
+This plugin is built with and runs on OpenIDEA and its Rust plugin SDK
+(openidea-plugin):
+
+    OpenIDEA
+    Copyright 2026 OpenIDEA contributors
+    https://github.com/l0ng-ai/openidea
+
+The OpenIDEA project and the openidea-plugin SDK are licensed under the Apache
+License, Version 2.0. A complete copy of that license is included in this
+package as LICENSE-APACHE-2.0.
+
+OpenIDEA includes software and icons developed by JetBrains s.r.o. and
+contributors as part of the IntelliJ Platform:
+
+    https://github.com/JetBrains/intellij-community
+    https://github.com/JetBrains/intellij-plugins
+
+Those components are licensed under the Apache License 2.0.
+Copyright 2000-2026 JetBrains s.r.o. and contributors.
+
+OpenIDEA is not affiliated with, endorsed by or sponsored by JetBrains s.r.o.
+IntelliJ and IntelliJ IDEA are trademarks of JetBrains s.r.o.
+
+The complete list of OpenIDEA bundled third-party assets and their licenses is
+maintained in THIRD_PARTY_LICENSES.md in the OpenIDEA repository.

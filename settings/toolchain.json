@@ -1,0 +1,28 @@
+{
+  "properties": {
+    "outputChannel": {
+      "type": "string",
+      "title": "Output channel",
+      "description": "Output panel channel that receives Kotlin Toolchain command output.",
+      "default": "Kotlin Toolchain"
+    },
+    "revealOutput": {
+      "type": "boolean",
+      "title": "Reveal output after a command",
+      "description": "Open the Output panel automatically after build, run, test, check, clean, show, or update finishes.",
+      "default": true
+    },
+    "includeModuleFlag": {
+      "type": "boolean",
+      "title": "Pass the selected module with -m",
+      "description": "When a module is selected, add -m <module> to run, test, check, and show settings. Disable this if your CLI version does not support -m for a command.",
+      "default": true
+    },
+    "dependencyLimit": {
+      "type": "integer",
+      "title": "Dependency search result limit",
+      "description": "Maximum number of klibs.io results returned by one dependency search (1-100).",
+      "default": 20
+    }
+  }
+}

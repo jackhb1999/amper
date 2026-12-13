@@ -1,0 +1,150 @@
+id = "jackhb1999.amper"
+name = "Kotlin Toolchain"
+version = "0.1.1"
+description = """
+### English
+Work with Kotlin Toolchain projects from OpenIDEA.
+
+- Detect `module.yaml` files and show each module's product type.
+- Select a module and run `kotlin build`, `run`, `test`, `check`, `clean`, and `show settings`.
+- Inspect modules with `kotlin show modules` and update the CLI with `kotlin update`.
+- Stream every command's stdout and stderr into the Kotlin Toolchain Output channel.
+- Open the official CLI/installation docs when the `kotlin` executable is missing.
+- Search Kotlin Multiplatform dependencies on klibs.io, filter by platform, and copy Maven coordinates.
+
+### 中文
+在 OpenIDEA 中直接使用 Kotlin Toolchain。
+
+- 自动发现 `module.yaml`，展示每个模块的产品类型。
+- 选择模块后执行 `kotlin build`、`run`、`test`、`check`、`clean` 与 `show settings`。
+- 使用 `kotlin show modules` 查看项目模块，使用 `kotlin update` 更新 CLI。
+- 命令的标准输出和错误输出写入 Kotlin Toolchain Output 面板。
+- 找不到 `kotlin` 可执行文件时，可打开官方安装与 CLI 文档。
+- 从 klibs.io 检索 Kotlin Multiplatform 依赖，按平台筛选并复制 Maven 坐标。
+"""
+authors = ["jackhb1999"]
+license = "MIT"
+change-notes = """
+## 0.1.1
+
+### English
+- Added a Dependencies tool window backed by klibs.io search.
+- Search packages by name and platform, then click a result to copy its Maven coordinate.
+- Added a configurable result limit and bilingual settings text.
+
+### 中文
+- 新增基于 klibs.io 检索的依赖工具窗口。
+- 支持按名称和平台搜索包，点击结果即可复制 Maven 坐标。
+- 新增可配置的结果数量，并补全设置页中英文文案。
+
+## 0.1.0
+
+### English
+- First OpenIDEA release: tool window, module detection, module selection, and Kotlin Toolchain CLI commands.
+- Build, run, test, check, clean, show modules/settings, and update from the IDE.
+- Configurable output channel and output reveal behavior.
+
+### 中文
+- 首个 OpenIDEA 版本：工具窗口、模块发现、模块选择与 Kotlin Toolchain CLI 命令。
+- 可在 IDE 内执行构建、运行、测试、检查、清理、查看模块/设置和更新。
+- 支持配置输出通道及是否自动打开输出面板。
+"""
+categories = ["tools"]
+engines.openidea = "^1.20"
+wasm = "dist/plugin.wasm"
+activation = ["on-view:kotlin-toolchain", "on-view:kotlin-dependencies", "on-command:*", "on-event:files-changed", "on-event:settings-changed"]
+
+[capabilities]
+required = ["project.read", "events", "storage", "process:kotlin", "net:api.klibs.io"]
+optional = ["clipboard"]
+
+[[contributes.views]]
+id = "kotlin-toolchain"
+title = "Kotlin Toolchain"
+icon = "plugin"
+location = "right"
+
+[[contributes.views]]
+id = "kotlin-dependencies"
+title = "Dependencies"
+icon = "search"
+location = "right"
+
+[[contributes.commands]]
+id = "open"
+title = "Kotlin Toolchain: Open"
+category = "Kotlin Toolchain"
+
+[[contributes.commands]]
+id = "refresh"
+title = "Kotlin Toolchain: Refresh Modules"
+category = "Kotlin Toolchain"
+
+[[contributes.commands]]
+id = "build"
+title = "Kotlin Toolchain: Build"
+category = "Kotlin Toolchain"
+
+[[contributes.commands]]
+id = "run"
+title = "Kotlin Toolchain: Run"
+category = "Kotlin Toolchain"
+
+[[contributes.commands]]
+id = "test"
+title = "Kotlin Toolchain: Test"
+category = "Kotlin Toolchain"
+
+[[contributes.commands]]
+id = "check"
+title = "Kotlin Toolchain: Check"
+category = "Kotlin Toolchain"
+
+[[contributes.commands]]
+id = "clean"
+title = "Kotlin Toolchain: Clean"
+category = "Kotlin Toolchain"
+
+[[contributes.commands]]
+id = "show-modules"
+title = "Kotlin Toolchain: Show Modules"
+category = "Kotlin Toolchain"
+
+[[contributes.commands]]
+id = "show-settings"
+title = "Kotlin Toolchain: Show Effective Settings"
+category = "Kotlin Toolchain"
+
+[[contributes.commands]]
+id = "update"
+title = "Kotlin Toolchain: Update CLI"
+category = "Kotlin Toolchain"
+
+[[contributes.commands]]
+id = "install"
+title = "Kotlin Toolchain: Installation Help"
+category = "Kotlin Toolchain"
+
+[[contributes.commands]]
+id = "settings"
+title = "Kotlin Toolchain: Settings"
+category = "Kotlin Toolchain"
+
+[[contributes.commands]]
+id = "find-dependency"
+title = "Kotlin Toolchain: Find Dependency"
+category = "Kotlin Toolchain"
+
+[[contributes.statusBar]]
+id = "kotlin-toolchain"
+text = "Kotlin"
+tooltip = "Open the Kotlin Toolchain tool window"
+command = "open"
+
+[contributes.settings]
+title = "Kotlin Toolchain"
+
+[[contributes.settings.pages]]
+id = "toolchain"
+title = "Toolchain"
+schema = "settings/toolchain.json"
