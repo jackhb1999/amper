@@ -2,7 +2,7 @@
   "Kotlin Toolchain": "Kotlin Toolchain",
   "manifest_title": "Kotlin Toolchain · OpenIDEA Kotlin 工具链",
   "manifest_description": "在 OpenIDEA 中开发 Kotlin Toolchain 项目：发现 module.yaml、选择模块，并执行构建、运行、测试、检查、清理、查看配置与更新 CLI；命令输出写入专用 Output 面板。",
-  "manifest_change_notes": "0.1.2 —— 将构建、运行、测试、检查和显示有效配置放到每个已识别模块下，“命令”节点只保留与模块无关的命令；选择模块后正确传递模块参数；更新构建和测试图标；依赖结果支持查看详情并复制当前选中项的坐标。0.1.1 —— 新增基于 klibs.io 的依赖检索工具窗口，支持按平台筛选与复制 Maven 坐标；补全设置页中英文文案。0.1.0 —— 首个 OpenIDEA 版本：工具窗口、模块发现与选择，以及常用 Kotlin Toolchain CLI 命令。",
+  "manifest_change_notes": "0.1.3 —— 在 README 中说明本机 kotlin CLI 的调用时机及向 api.klibs.io 发送的内容；签名包内附带 Apache-2.0 许可证全文，并将项目许可证改为 Apache-2.0。0.1.2 —— 将构建、运行、测试、检查和显示有效配置放到每个已识别模块下，“命令”节点只保留与模块无关的命令；选择模块后正确传递模块参数；更新构建和测试图标；依赖结果支持查看详情并复制当前选中项的坐标。0.1.1 —— 新增基于 klibs.io 的依赖检索工具窗口，支持按平台筛选与复制 Maven 坐标；补全设置页中英文文案。0.1.0 —— 首个 OpenIDEA 版本：工具窗口、模块发现与选择，以及常用 Kotlin Toolchain CLI 命令。",
   "Kotlin Toolchain: Open": "Kotlin Toolchain：打开工具窗口",
   "Kotlin Toolchain: Refresh Modules": "Kotlin Toolchain：刷新模块",
   "Kotlin Toolchain: Build": "Kotlin Toolchain：构建",

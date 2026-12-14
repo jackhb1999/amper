@@ -1,7 +1,7 @@
 Kotlin Toolchain OpenIDEA Plugin
 Copyright 2026 jackhb1999
 
-This plugin is licensed under the MIT License; see LICENSE.
+This plugin is licensed under the Apache License, Version 2.0; see LICENSE.
 
 Apache-2.0 components
 ---------------------
@@ -14,8 +14,8 @@ This plugin is built with and runs on OpenIDEA and its Rust plugin SDK
     https://github.com/l0ng-ai/openidea
 
 The OpenIDEA project and the openidea-plugin SDK are licensed under the Apache
-License, Version 2.0. A complete copy of that license is included in this
-package as LICENSE-APACHE-2.0.
+License, Version 2.0. The same complete license text is included in this
+package as LICENSE and in the source tree as LICENSE-APACHE-2.0.
 
 OpenIDEA includes software and icons developed by JetBrains s.r.o. and
 contributors as part of the IntelliJ Platform:

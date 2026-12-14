@@ -1,6 +1,6 @@
 id = "jackhb1999.amper"
 name = "Kotlin Toolchain"
-version = "0.1.2"
+version = "0.1.3"
 description = """
 ### English
 Work with Kotlin Toolchain projects from OpenIDEA.
@@ -23,8 +23,18 @@ Work with Kotlin Toolchain projects from OpenIDEA.
 - 从 klibs.io 检索 Kotlin Multiplatform 依赖，按平台筛选并复制 Maven 坐标。
 """
 authors = ["jackhb1999"]
-license = "MIT"
+license = "Apache-2.0"
 change-notes = """
+## 0.1.3
+
+### English
+- Document when the plugin invokes the local `kotlin` CLI and what is sent to `api.klibs.io`.
+- Include the Apache-2.0 license text in the signed package and switch the project license to Apache-2.0.
+
+### 中文
+- 说明插件何时调用本机 `kotlin` CLI，以及向 `api.klibs.io` 发送哪些信息。
+- 在签名包中包含 Apache-2.0 许可证全文，并将项目许可证改为 Apache-2.0。
+
 ## 0.1.2
 
 ### English
