@@ -17,6 +17,7 @@ use serde_json::{Map, Value, json};
 const VIEW_ID: &str = "kotlin-toolchain";
 const DEPENDENCY_VIEW_ID: &str = "kotlin-dependencies";
 const SELECTED_MODULE_KEY: &str = "kotlin-toolchain.selected-module";
+const TREE_EXPANDED_PREFIX: &str = "kotlin-toolchain.tree-expanded.";
 const DEP_QUERY_KEY: &str = "kotlin-toolchain.dependency-query";
 const DEP_PLATFORM_KEY: &str = "kotlin-toolchain.dependency-platform";
 const DEP_RESULTS_KEY: &str = "kotlin-toolchain.dependency-results";
@@ -28,6 +29,9 @@ const KLIBS_URL: &str = "https://klibs.io/";
 const KLIBS_API: &str = "https://api.klibs.io";
 const DEFAULT_OUTPUT_CHANNEL: &str = "Kotlin Toolchain";
 const MODULE_GLOB: &str = "**/module.yaml";
+const PROJECT_FILE_GLOB: &str = "project.yaml";
+const KOTLIN_SOURCE_GLOB: &str = "**/*.kt";
+const KOTLIN_SCRIPT_GLOB: &str = "**/*.kts";
 const MAX_MODULES: u32 = 200;
 const PLATFORMS: &[&str] = &[
     "Any",
@@ -40,16 +44,12 @@ const PLATFORMS: &[&str] = &[
     "MacOS",
     "Windows",
 ];
-const MODULE_COMMANDS: &[(&str, &str, &str)] = &[
-    ("build", "Build", "kotlin build --module <module>"),
-    ("run", "Run", "kotlin run --module <module>"),
-    ("test", "Test", "kotlin test --include-module <module>"),
-    ("check", "Check", "kotlin check --module <module>"),
-    (
-        "show-settings",
-        "Show effective settings",
-        "kotlin show settings --module <module>",
-    ),
+const MODULE_COMMANDS: &[(&str, &str)] = &[
+    ("build", "Build"),
+    ("run", "Run"),
+    ("test", "Test"),
+    ("check", "Check"),
+    ("show-settings", "Show effective settings"),
 ];
 const PROJECT_COMMANDS: &[(&str, &str, &str)] = &[
     ("clean", "Clean", "kotlin clean"),
@@ -105,6 +105,9 @@ impl Plugin for KotlinToolchain {
         ctx: &Invocation,
         arg: Option<&str>,
     ) -> Result<Option<String>, Error> {
+        if !project_supported(ctx) {
+            return Ok(Some("Kotlin Toolchain is inactive for this project".into()));
+        }
         match id {
             "open" => {
                 host::reveal_view(VIEW_ID)?;
@@ -140,7 +143,10 @@ impl Plugin for KotlinToolchain {
         }
     }
 
-    fn handle_events(&mut self, events: &[Event], _ctx: &Invocation) {
+    fn handle_events(&mut self, events: &[Event], ctx: &Invocation) {
+        if !project_supported(ctx) {
+            return;
+        }
         let relevant = events.iter().any(|event| match event {
             Event::FilesChanged(changes) => {
                 let mut paths = Vec::with_capacity(
@@ -174,6 +180,9 @@ impl Views for KotlinToolchain {
         _viewport: Option<Viewport>,
         ctx: &Invocation,
     ) -> Result<View, Error> {
+        if !project_supported(ctx) {
+            return Ok(inactive_view());
+        }
         if view == DEPENDENCY_VIEW_ID {
             return render_dependency_view();
         }
@@ -181,12 +190,8 @@ impl Views for KotlinToolchain {
             return Err(Error::NotFound(view.into()));
         }
 
-        let mut result = View::new(Body::Message("No project is open".into()))
-            .button(Button::new("docs", "Docs").icon("help"))
-            .button(Button::new("settings", "Settings").icon("settings"));
-
         let Some(project) = ctx.project() else {
-            return Ok(result);
+            return Ok(inactive_view());
         };
 
         let modules = discover_modules(&project).unwrap_or_else(|err| {
@@ -194,12 +199,14 @@ impl Views for KotlinToolchain {
             Vec::new()
         });
         let selected = selected_module();
+        let has_selected_module = selected.is_some();
         let mut items = Vec::with_capacity(modules.len() * (MODULE_COMMANDS.len() + 1) + 8);
 
+        let modules_expanded: bool = is_node_expanded("modules", true);
         items.push(
             TreeItem::new("modules", "Modules")
                 .icon("folder")
-                .expandable(true),
+                .expandable(modules_expanded),
         );
         if modules.is_empty() {
             items.push(
@@ -215,27 +222,30 @@ impl Views for KotlinToolchain {
                 module.name.clone()
             };
             let module_key = format!("module:{}", module.name);
+            let module_expanded: bool = is_node_expanded(&module_key, true);
             items.push(
                 TreeItem::new(&module_key, &label)
                     .parent("modules")
                     .icon("module")
                     .detail(&module.product)
-                    .expandable(true),
+                    .expandable(module_expanded),
             );
-            for (key, label, detail) in MODULE_COMMANDS {
+            for (key, label) in MODULE_COMMANDS {
+                let detail: String = module_command_detail(key, &module.name);
                 items.push(
                     TreeItem::new(&module_command_key(&module.name, key), *label)
                         .parent(&module_key)
                         .icon("run")
-                        .detail(&detail.replace("<module>", &module.name)),
+                        .detail(&detail),
                 );
             }
         }
 
+        let commands_expanded: bool = is_node_expanded("commands", true);
         items.push(
             TreeItem::new("commands", "Commands")
                 .icon("folder")
-                .expandable(true),
+                .expandable(commands_expanded),
         );
         for (key, label, detail) in PROJECT_COMMANDS {
             items.push(
@@ -246,27 +256,38 @@ impl Views for KotlinToolchain {
             );
         }
 
-        result = View::new(Body::Tree(items))
+        let result: View = View::new(Body::Tree(items))
             .button(Button::new("refresh", "Refresh").icon("refresh"))
-            .button(Button::new("build", "Build").icon("build-project"))
-            .button(Button::new("run", "Run").icon("run"))
-            .button(Button::new("test", "Test").icon("test-pending"))
+            .button(
+                Button::new("build", "Build")
+                    .icon("build-project")
+                    .enabled(has_selected_module),
+            )
+            .button(
+                Button::new("run", "Run")
+                    .icon("run")
+                    .enabled(has_selected_module),
+            )
+            .button(
+                Button::new("test", "Test")
+                    .icon("test-pending")
+                    .enabled(has_selected_module),
+            )
             .button(Button::new("dependencies", "Dependencies").icon("search"))
             .button(Button::new("docs", "Docs").icon("help"))
             .button(Button::new("settings", "Settings").icon("settings"));
 
-        match selected {
-            Some(module) => {
-                result = result.status(&format!("{module} · {} module(s)", modules.len()))
-            }
-            None => {
-                result = result.status(&format!("{} module(s) · no module selected", modules.len()))
-            }
-        }
+        let result: View = match selected {
+            Some(module) => result.status(&format!("{module} · {} module(s)", modules.len())),
+            None => result.status(&format!("{} module(s) · no module selected", modules.len())),
+        };
         Ok(result)
     }
 
     fn handle(&mut self, view: &str, event: ViewEvent, ctx: &Invocation) -> Result<(), Error> {
+        if !project_supported(ctx) {
+            return Ok(());
+        }
         if view == DEPENDENCY_VIEW_ID {
             return handle_dependency_view(event);
         }
@@ -289,19 +310,33 @@ impl Views for KotlinToolchain {
                 }
                 _ => {}
             },
+            ViewEvent::Select(key) => {
+                if select_module(&key)? {
+                    host::refresh_view(view);
+                }
+                return Ok(());
+            }
+            ViewEvent::Expand(key) => {
+                set_node_expanded(&key, true)?;
+                return Ok(());
+            }
+            ViewEvent::Collapse(key) => {
+                set_node_expanded(&key, false)?;
+                return Ok(());
+            }
             ViewEvent::Activate(key) => {
-                if let Some(module) = key.strip_prefix("module:") {
-                    storage::set(SELECTED_MODULE_KEY, module)?;
-                } else if let Some((module, command)) = parse_module_command(&key) {
-                    storage::set(SELECTED_MODULE_KEY, module)?;
-                    run_kotlin_command(command, Some(module), ctx)?;
-                } else if let Some(command) = key.strip_prefix("command:") {
-                    if command == "find-dependency" {
-                        host::reveal_view(DEPENDENCY_VIEW_ID)?;
-                        return Ok(());
+                if !select_module(&key)? {
+                    if let Some((module, command)) = parse_module_command(&key) {
+                        storage::set(SELECTED_MODULE_KEY, module)?;
+                        run_kotlin_command(command, Some(module), ctx)?;
+                    } else if let Some(command) = key.strip_prefix("command:") {
+                        if command == "find-dependency" {
+                            host::reveal_view(DEPENDENCY_VIEW_ID)?;
+                            return Ok(());
+                        }
+                        let module = selected_module();
+                        run_kotlin_command(command, module.as_deref(), ctx)?;
                     }
-                    let module = selected_module();
-                    run_kotlin_command(command, module.as_deref(), ctx)?;
                 }
             }
             _ => {}
@@ -435,6 +470,72 @@ fn parse_module_command(key: &str) -> Option<(&str, &str)> {
     let value = key.strip_prefix("module-command:")?;
     let (module, command) = value.rsplit_once(':')?;
     Some((module, command))
+}
+
+fn module_command_detail(command: &str, module: &str) -> String {
+    match command {
+        "build" => format!("kotlin build --module {module}"),
+        "run" => format!("kotlin run --module {module}"),
+        "test" => format!("kotlin test --include-module {module}"),
+        "check" => format!("kotlin check --module {module}"),
+        "show-settings" => format!("kotlin show settings --module {module}"),
+        other => format!("kotlin {other}"),
+    }
+}
+
+fn tree_state_key(key: &str) -> String {
+    format!("{TREE_EXPANDED_PREFIX}{key}")
+}
+
+fn is_node_expanded(key: &str, default_expanded: bool) -> bool {
+    match storage::get(&tree_state_key(key)) {
+        Ok(Some(value)) => value == "1",
+        Ok(None) | Err(_) => default_expanded,
+    }
+}
+
+fn set_node_expanded(key: &str, expanded: bool) -> Result<(), Error> {
+    let value: &str = if expanded { "1" } else { "0" };
+    storage::set(&tree_state_key(key), value)
+}
+
+fn select_module(key: &str) -> Result<bool, Error> {
+    let Some(module) = key.strip_prefix("module:") else {
+        return Ok(false);
+    };
+    storage::set(SELECTED_MODULE_KEY, module)?;
+    Ok(true)
+}
+
+fn is_kotlin_project(project: &Project) -> bool {
+    let globs: [&str; 4] = [
+        MODULE_GLOB,
+        PROJECT_FILE_GLOB,
+        KOTLIN_SOURCE_GLOB,
+        KOTLIN_SCRIPT_GLOB,
+    ];
+    for glob in globs {
+        match project.find_files(glob, 1) {
+            Ok(files) => {
+                if !files.is_empty() {
+                    return true;
+                }
+            }
+            Err(_) => {}
+        }
+    }
+    false
+}
+
+fn project_supported(ctx: &Invocation) -> bool {
+    match ctx.project() {
+        Some(project) => is_kotlin_project(&project),
+        None => false,
+    }
+}
+
+fn inactive_view() -> View {
+    View::message("Kotlin Toolchain is inactive for this project")
 }
 
 fn module_flag(id: &str) -> &'static str {
@@ -654,10 +755,11 @@ fn render_dependency_view() -> Result<View, Error> {
                 .button(Button::new("back", "Back to results").icon("undo"))
                 .button(Button::new("search", "Search").icon("search")));
         };
+        let detail_expanded: bool = is_node_expanded("detail", true);
         let mut items = vec![
             TreeItem::new("detail", "Dependency details")
                 .icon("package")
-                .expandable(true),
+                .expandable(detail_expanded),
         ];
         items.push(
             TreeItem::new("detail-coordinate", "Coordinate")
@@ -687,11 +789,12 @@ fn render_dependency_view() -> Result<View, Error> {
                     .detail(&short_text(&dependency.description, 240)),
             );
         }
+        let platforms_expanded: bool = is_node_expanded("detail-platforms", true);
         items.push(
             TreeItem::new("detail-platforms", "Platforms")
                 .parent("detail")
                 .icon("folder")
-                .expandable(true),
+                .expandable(platforms_expanded),
         );
         if dependency.platforms.is_empty() {
             items.push(
@@ -749,17 +852,24 @@ fn handle_dependency_view(event: ViewEvent) -> Result<(), Error> {
             }
             "edit" => storage::set(DEP_MODE_KEY, "form")?,
             "back" => storage::set(DEP_MODE_KEY, "results")?,
-            "copy" => copy_selected_dependency()?,
+            "copy" => {
+                copy_selected_dependency()?;
+                return Ok(());
+            }
             "open-klibs" => {
                 let results = load_dependencies();
                 let dependency = resolve_dependency(&results, selected_dependency_index());
-                let url = dependency
-                    .map(|dependency| klibs_project_url(dependency))
+                let url: String = dependency
+                    .map(klibs_project_url)
                     .unwrap_or_else(|| KLIBS_URL.into());
                 host::open_url(&url)?;
+                return Ok(());
             }
-            "docs" => host::open_url(KLIBS_URL)?,
-            _ => {}
+            "docs" => {
+                host::open_url(KLIBS_URL)?;
+                return Ok(());
+            }
+            _ => return Ok(()),
         },
         ViewEvent::Field(key, value) => {
             match key.as_str() {
@@ -773,6 +883,14 @@ fn handle_dependency_view(event: ViewEvent) -> Result<(), Error> {
             if let Some(index) = dependency_index(&key) {
                 storage::set(DEP_SELECTED_KEY, &index.to_string())?;
             }
+            return Ok(());
+        }
+        ViewEvent::Expand(key) => {
+            set_node_expanded(&key, true)?;
+            return Ok(());
+        }
+        ViewEvent::Collapse(key) => {
+            set_node_expanded(&key, false)?;
             return Ok(());
         }
         ViewEvent::Activate(key) => {
@@ -796,7 +914,7 @@ fn search_dependencies() -> Result<usize, Error> {
     }
 
     let platform = stored_dependency_platform();
-    let mut filters = Map::new();
+    let mut filters: Map<String, Value> = Map::new();
     if platform != "Any" {
         filters.insert(platform.clone(), json!([]));
     }
@@ -840,21 +958,16 @@ fn search_dependencies() -> Result<usize, Error> {
 
     let channel = output_channel();
     let _ = host::output_clear(&channel);
-    let _ = host::output_append(
-        &channel,
-        &format!("$ klibs.io search: {query} (platform: {platform})\n"),
-    );
+    let mut output: String = format!("$ klibs.io search: {query} (platform: {platform})\n");
     for dependency in &dependencies {
-        let _ = host::output_append(
-            &channel,
-            &format!(
-                "{}\n  {}\n  {}\n",
-                dependency_coordinate(dependency),
-                dependency.description,
-                dependency.platforms.join(", ")
-            ),
-        );
+        output.push_str(&format!(
+            "{}\n  {}\n  {}\n",
+            dependency_coordinate(dependency),
+            dependency.description,
+            dependency.platforms.join(", ")
+        ));
     }
+    let _ = host::output_append(&channel, &output);
     if reveal_output() {
         let _ = host::output_reveal(&channel);
     }
@@ -864,7 +977,6 @@ fn search_dependencies() -> Result<usize, Error> {
         "Dependency search",
         &format!("{} dependencies found on klibs.io", dependencies.len()),
     );
-    host::refresh_view(DEPENDENCY_VIEW_ID);
     Ok(dependencies.len())
 }
 
@@ -1121,10 +1233,28 @@ mod tests {
         assert_eq!(parse_module_command(&key), Some(("feature:app", "test")));
         assert_eq!(parse_module_command("module:app"), None);
         assert_eq!(parse_module_command("module-command:app"), None);
-        let (module, command) = parse_module_command(&key).unwrap();
+        let (module, command) =
+            parse_module_command(&key).expect("generated module command key must parse");
         assert_eq!(
             command_args(command, Some(module)),
-            vec!["test", "--include-module", "feature:app"]
+            vec!["test", "--include-module", "feature:app"],
+            "module command key must select the matching CLI flag"
+        );
+    }
+
+    #[test]
+    fn formats_module_command_details() {
+        let build = module_command_detail("build", "app");
+        let test = module_command_detail("test", "app");
+        assert_eq!(build, "kotlin build --module app", "build uses --module");
+        assert_eq!(
+            test, "kotlin test --include-module app",
+            "test uses --include-module"
+        );
+        assert_eq!(
+            tree_state_key("modules"),
+            "kotlin-toolchain.tree-expanded.modules",
+            "tree state keys must be namespaced"
         );
     }
 

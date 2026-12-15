@@ -22,10 +22,12 @@ These operations run only when triggered by the user; nothing starts automatical
 
 本项目及随包附带的 OpenIDEA SDK 组件均使用 Apache License 2.0。完整文本见 `LICENSE`，源码中另存为 `LICENSE-APACHE-2.0`。
 
-# TODO
-刷新旁边的构建、运行、测试无法关联模块操作
-模块树默认展开无法折叠
-依赖搜索页面卡顿
+# 已完成
+
+- 非 Kotlin 项目不再自动激活插件。
+- 工具栏的构建、运行、测试按钮现在绑定当前选中模块；未选择模块时按钮禁用。
+- 模块树和命令树支持展开/折叠，并记住用户的选择。
+- 依赖搜索只刷新一次视图，输出批量写入，复制与打开操作不再触发重绘。
 
 
 # 依赖库检索
