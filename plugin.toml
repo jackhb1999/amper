@@ -1,6 +1,6 @@
 id = "jackhb1999.amper"
 name = "Kotlin Toolchain"
-version = "0.1.4"
+version = "0.1.5"
 description = """
 ### English
 Work with Kotlin Toolchain projects from OpenIDEA.
@@ -25,6 +25,14 @@ Work with Kotlin Toolchain projects from OpenIDEA.
 authors = ["jackhb1999"]
 license = "Apache-2.0"
 change-notes = """
+## 0.1.5
+
+### English
+- Refresh views immediately after expanding or collapsing tree nodes, selecting a dependency, or opening a tool window; state changes no longer require a manual Refresh.
+
+### 中文
+- 展开/折叠树节点、选中依赖或打开工具窗口后立即刷新视图，状态变化无需再手动点击刷新。
+
 ## 0.1.4
 
 ### English

@@ -26,7 +26,7 @@ These operations run only when triggered by the user; nothing starts automatical
 
 - 非 Kotlin 项目不再自动激活插件。
 - 工具栏的构建、运行、测试按钮现在绑定当前选中模块；未选择模块时按钮禁用。
-- 模块树和命令树支持展开/折叠，并记住用户的选择。
+- 模块树和命令树支持展开/折叠，并记住用户的选择；展开、折叠、选中和打开视图后立即刷新。
 - 依赖搜索只刷新一次视图，输出批量写入，复制与打开操作不再触发重绘。
 
 

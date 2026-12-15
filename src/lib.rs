@@ -128,14 +128,16 @@ impl Plugin for KotlinToolchain {
             }
             "find-dependency" => {
                 host::reveal_view(DEPENDENCY_VIEW_ID)?;
-                if let Some(query) = arg.map(str::trim).filter(|query| !query.is_empty()) {
-                    storage::set(DEP_QUERY_KEY, query)?;
-                    let count = search_dependencies()?;
-                    host::refresh_view(DEPENDENCY_VIEW_ID);
-                    Ok(Some(format!("{count} dependencies found on klibs.io")))
-                } else {
-                    Ok(Some("Dependency search opened".into()))
-                }
+                let message: String =
+                    if let Some(query) = arg.map(str::trim).filter(|query| !query.is_empty()) {
+                        storage::set(DEP_QUERY_KEY, query)?;
+                        let count: usize = search_dependencies()?;
+                        format!("{count} dependencies found on klibs.io")
+                    } else {
+                        "Dependency search opened".into()
+                    };
+                host::refresh_view(DEPENDENCY_VIEW_ID);
+                Ok(Some(message))
             }
             "build" | "run" | "test" | "check" | "clean" | "show-modules" | "show-settings"
             | "update" => run_kotlin_command(id, arg, ctx),
@@ -302,6 +304,7 @@ impl Views for KotlinToolchain {
                 "settings" => host::open_settings(Some("toolchain"))?,
                 "dependencies" => {
                     host::reveal_view(DEPENDENCY_VIEW_ID)?;
+                    host::refresh_view(DEPENDENCY_VIEW_ID);
                     return Ok(());
                 }
                 "build" | "run" | "test" => {
@@ -316,14 +319,8 @@ impl Views for KotlinToolchain {
                 }
                 return Ok(());
             }
-            ViewEvent::Expand(key) => {
-                set_node_expanded(&key, true)?;
-                return Ok(());
-            }
-            ViewEvent::Collapse(key) => {
-                set_node_expanded(&key, false)?;
-                return Ok(());
-            }
+            ViewEvent::Expand(key) => set_node_expanded(&key, true)?,
+            ViewEvent::Collapse(key) => set_node_expanded(&key, false)?,
             ViewEvent::Activate(key) => {
                 if !select_module(&key)? {
                     if let Some((module, command)) = parse_module_command(&key) {
@@ -332,6 +329,7 @@ impl Views for KotlinToolchain {
                     } else if let Some(command) = key.strip_prefix("command:") {
                         if command == "find-dependency" {
                             host::reveal_view(DEPENDENCY_VIEW_ID)?;
+                            host::refresh_view(DEPENDENCY_VIEW_ID);
                             return Ok(());
                         }
                         let module = selected_module();
@@ -883,16 +881,9 @@ fn handle_dependency_view(event: ViewEvent) -> Result<(), Error> {
             if let Some(index) = dependency_index(&key) {
                 storage::set(DEP_SELECTED_KEY, &index.to_string())?;
             }
-            return Ok(());
         }
-        ViewEvent::Expand(key) => {
-            set_node_expanded(&key, true)?;
-            return Ok(());
-        }
-        ViewEvent::Collapse(key) => {
-            set_node_expanded(&key, false)?;
-            return Ok(());
-        }
+        ViewEvent::Expand(key) => set_node_expanded(&key, true)?,
+        ViewEvent::Collapse(key) => set_node_expanded(&key, false)?,
         ViewEvent::Activate(key) => {
             if let Some(index) = dependency_index(&key) {
                 storage::set(DEP_SELECTED_KEY, &index.to_string())?;
