@@ -1,30 +1,53 @@
 id = "jackhb1999.amper"
 name = "Kotlin Toolchain"
-version = "0.1.5"
+version = "0.1.6"
 description = """
 ### English
 Work with Kotlin Toolchain projects from OpenIDEA.
 
-- Detect `module.yaml` files and show each module's product type.
-- Select a module and run `kotlin build`, `run`, `test`, `check`, `clean`, and `show settings`.
+- Detect `module.yaml` files, show each module's product type, and list library modules separately.
+- Select a runnable module and run `kotlin build`, `run`, `test`, `check`, `clean`, and `show settings`; library modules cannot be run.
 - Inspect modules with `kotlin show modules` and update the CLI with `kotlin update`.
 - Stream every command's stdout and stderr into the Kotlin Toolchain Output channel.
 - Open the official CLI/installation docs when the `kotlin` executable is missing.
 - Search Kotlin Multiplatform dependencies on klibs.io, filter by platform, and copy Maven coordinates.
+- Run modules through the IDE Run window, which streams output live and lets you Stop the process at any time.
+- Choose between the configured system Kotlin CLI and a project-bundled Kotlin CLI in Settings; the latter uses a separate process grant and Run configuration.
 
 ### 中文
 在 OpenIDEA 中直接使用 Kotlin Toolchain。
 
-- 自动发现 `module.yaml`，展示每个模块的产品类型。
-- 选择模块后执行 `kotlin build`、`run`、`test`、`check`、`clean` 与 `show settings`。
+- 自动发现 `module.yaml`，展示每个模块的产品类型，并单独列出库模块。
+- 选择可运行模块后执行 `kotlin build`、`run`、`test`、`check`、`clean` 与 `show settings`；库模块不可运行。
 - 使用 `kotlin show modules` 查看项目模块，使用 `kotlin update` 更新 CLI。
 - 命令的标准输出和错误输出写入 Kotlin Toolchain Output 面板。
 - 找不到 `kotlin` 可执行文件时，可打开官方安装与 CLI 文档。
 - 从 klibs.io 检索 Kotlin Multiplatform 依赖，按平台筛选并复制 Maven 坐标。
+- 通过 IDE 运行窗口运行模块，实时输出日志，并随时点击 Stop 结束进程。
+- 在设置中选择系统 Kotlin CLI 或项目自带 Kotlin CLI；后者使用独立的进程授权和运行配置。
 """
 authors = ["jackhb1999"]
 license = "Apache-2.0"
+icon = "icon.svg"
 change-notes = """
+## 0.1.6
+
+### English
+- Show library modules in a separate Libraries node and omit Run from their commands.
+- Disable the toolbar Run button and reject run requests for library modules.
+- Refresh the dependency form immediately when the platform filter changes, while keeping text input responsive.
+- Use Kotlin-themed icons for the plugin and its main tool window.
+- Run modules through the IDE Run window instead of a blocking command, so output streams live and Stop works.
+- Add a setting to run every command and the IDE Run configuration with the project's bundled Kotlin CLI (`process:kotlin-project`) instead of the configured system Kotlin (`process:kotlin`).
+
+### 中文
+- 将库模块放到独立的“库模块”节点，并且不提供运行命令。
+- 选中库模块时禁用工具栏运行按钮，并拒绝运行库模块。
+- 依赖搜索的平台筛选变更后立即刷新表单，文本输入仍保持流畅。
+- 插件图标与主工具窗图标改为 Kotlin 主题。
+- 模块运行改为在 IDE 运行窗口中执行，日志实时输出且可随时停止。
+- 新增设置，可让所有命令与 IDE 运行配置改用项目自带的 Kotlin CLI（`process:kotlin-project`），而不是已配置的系统 Kotlin（`process:kotlin`）。
+
 ## 0.1.5
 
 ### English
@@ -102,12 +125,26 @@ activation = ["on-view:kotlin-toolchain", "on-view:kotlin-dependencies", "on-com
 
 [capabilities]
 required = ["project.read", "events", "storage", "process:kotlin", "net:api.klibs.io"]
-optional = ["clipboard"]
+optional = ["clipboard", "process:kotlin-project"]
+
+[[contributes.runDetectors]]
+id = "kotlin-run"
+name = "Kotlin Toolchain: Run"
+files = ["project.yaml", "module.yaml", "settings.gradle.kts", "build.gradle.kts", "pom.xml"]
+command = "kotlin"
+args = ["run"]
+
+[[contributes.runDetectors]]
+id = "kotlin-run-project"
+name = "Kotlin Toolchain: Run (project Kotlin)"
+files = ["project.yaml", "module.yaml", "settings.gradle.kts", "build.gradle.kts", "pom.xml"]
+command = "kotlin-project"
+args = ["run"]
 
 [[contributes.views]]
 id = "kotlin-toolchain"
 title = "Kotlin Toolchain"
-icon = "plugin"
+icon = "kotlin-object"
 location = "right"
 
 [[contributes.views]]

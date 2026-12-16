@@ -23,6 +23,12 @@
       "title": "Dependency search result limit",
       "description": "Maximum number of klibs.io results returned by one dependency search (1-100).",
       "default": 20
+    },
+    "useProjectKotlin": {
+      "type": "boolean",
+      "title": "Use the project's bundled Kotlin CLI",
+      "description": "When on, commands use process:kotlin-project instead of process:kotlin. First go to Settings > Plugins and, for this plugin's process:kotlin-project grant, choose the project's kotlin.bat (Windows) or kotlin (Unix) as the executable. Leave off to use the configured system Kotlin (process:kotlin).",
+      "default": false
     }
   }
 }

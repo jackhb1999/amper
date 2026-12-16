@@ -28,6 +28,10 @@ const CLI_DOCS_URL: &str = "https://kotlin-toolchain.org/latest/cli/";
 const KLIBS_URL: &str = "https://klibs.io/";
 const KLIBS_API: &str = "https://api.klibs.io";
 const DEFAULT_OUTPUT_CHANNEL: &str = "Kotlin Toolchain";
+const KOTLIN_PROGRAM: &str = "kotlin";
+const PROJECT_KOTLIN_PROGRAM: &str = "kotlin-project";
+const RUN_CONFIG_ID: &str = "kotlin-run";
+const RUN_CONFIG_PROJECT_ID: &str = "kotlin-run-project";
 const MODULE_GLOB: &str = "**/module.yaml";
 const PROJECT_FILE_GLOB: &str = "project.yaml";
 const KOTLIN_SOURCE_GLOB: &str = "**/*.kt";
@@ -44,9 +48,15 @@ const PLATFORMS: &[&str] = &[
     "MacOS",
     "Windows",
 ];
-const MODULE_COMMANDS: &[(&str, &str)] = &[
+const RUNNABLE_MODULE_COMMANDS: &[(&str, &str)] = &[
     ("build", "Build"),
     ("run", "Run"),
+    ("test", "Test"),
+    ("check", "Check"),
+    ("show-settings", "Show effective settings"),
+];
+const LIBRARY_MODULE_COMMANDS: &[(&str, &str)] = &[
+    ("build", "Build"),
     ("test", "Test"),
     ("check", "Check"),
     ("show-settings", "Show effective settings"),
@@ -92,6 +102,7 @@ impl Plugin for KotlinToolchain {
         );
         let _ = host::subscribe(EventKind::FilesChanged);
         let _ = host::subscribe(EventKind::SettingsChanged);
+        let _ = host::subscribe(EventKind::RunExited);
         Ok(())
     }
 
@@ -146,6 +157,32 @@ impl Plugin for KotlinToolchain {
     }
 
     fn handle_events(&mut self, events: &[Event], ctx: &Invocation) {
+        for event in events {
+            if let Some(exit) = event.run_exited() {
+                let (level, message) = if exit.killed {
+                    (
+                        NotificationLevel::Info,
+                        format!("Kotlin Run stopped in the IDE Run window ({})", exit.config),
+                    )
+                } else {
+                    match exit.status {
+                        Some(0) => (
+                            NotificationLevel::Info,
+                            format!("Kotlin Run finished successfully ({})", exit.config),
+                        ),
+                        Some(code) => (
+                            NotificationLevel::Error,
+                            format!("Kotlin Run failed with exit code {code} ({})", exit.config),
+                        ),
+                        None => (
+                            NotificationLevel::Info,
+                            format!("Kotlin Run ended ({})", exit.config),
+                        ),
+                    }
+                };
+                host::notify(level, "Run", &message);
+            }
+        }
         if !project_supported(ctx) {
             return;
         }
@@ -195,6 +232,7 @@ impl Views for KotlinToolchain {
         let Some(project) = ctx.project() else {
             return Ok(inactive_view());
         };
+        let toolchain = selected_toolchain();
 
         let modules = discover_modules(&project).unwrap_or_else(|err| {
             host::log(LogLevel::Warn, &format!("module discovery failed: {err}"));
@@ -202,7 +240,13 @@ impl Views for KotlinToolchain {
         });
         let selected = selected_module();
         let has_selected_module = selected.is_some();
-        let mut items = Vec::with_capacity(modules.len() * (MODULE_COMMANDS.len() + 1) + 8);
+        let selected_library: bool = selected_module_is_library(&modules, selected.as_deref());
+        let run_enabled: bool = has_selected_module && !selected_library;
+        let (library_modules, runnable_modules): (Vec<&ModuleInfo>, Vec<&ModuleInfo>) = modules
+            .iter()
+            .partition(|module| is_library_product(&module.product));
+        let mut items =
+            Vec::with_capacity(modules.len() * (RUNNABLE_MODULE_COMMANDS.len() + 2) + 10);
 
         let modules_expanded: bool = is_node_expanded("modules", true);
         items.push(
@@ -217,31 +261,27 @@ impl Views for KotlinToolchain {
                     .icon("info"),
             );
         }
-        for module in &modules {
-            let label = if module.selected {
-                format!("* {}", module.name)
-            } else {
-                module.name.clone()
-            };
-            let module_key = format!("module:{}", module.name);
-            let module_expanded: bool = is_node_expanded(&module_key, true);
-            items.push(
-                TreeItem::new(&module_key, &label)
-                    .parent("modules")
-                    .icon("module")
-                    .detail(&module.product)
-                    .expandable(module_expanded),
-            );
-            for (key, label) in MODULE_COMMANDS {
-                let detail: String = module_command_detail(key, &module.name);
-                items.push(
-                    TreeItem::new(&module_command_key(&module.name, key), *label)
-                        .parent(&module_key)
-                        .icon("run")
-                        .detail(&detail),
-                );
-            }
-        }
+        push_module_items(
+            &mut items,
+            &runnable_modules,
+            "modules",
+            "module",
+            toolchain.program,
+        );
+
+        let libraries_expanded: bool = is_node_expanded("libraries", true);
+        items.push(
+            TreeItem::new("libraries", "Libraries")
+                .icon("folder")
+                .expandable(libraries_expanded),
+        );
+        push_module_items(
+            &mut items,
+            &library_modules,
+            "libraries",
+            "package",
+            toolchain.program,
+        );
 
         let commands_expanded: bool = is_node_expanded("commands", true);
         items.push(
@@ -254,7 +294,7 @@ impl Views for KotlinToolchain {
                 TreeItem::new(&format!("command:{key}"), *label)
                     .parent("commands")
                     .icon("run")
-                    .detail(*detail),
+                    .detail(&project_command_detail(toolchain.program, *detail)),
             );
         }
 
@@ -265,11 +305,7 @@ impl Views for KotlinToolchain {
                     .icon("build-project")
                     .enabled(has_selected_module),
             )
-            .button(
-                Button::new("run", "Run")
-                    .icon("run")
-                    .enabled(has_selected_module),
-            )
+            .button(Button::new("run", "Run").icon("run").enabled(run_enabled))
             .button(
                 Button::new("test", "Test")
                     .icon("test-pending")
@@ -360,21 +396,34 @@ fn run_kotlin_command(
         .ok_or_else(|| Error::NotFound("no project is open".into()))?;
     let channel = output_channel();
     let title = command_title(id);
+    let toolchain = selected_toolchain();
     let requested = arg
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .map(str::to_string)
         .or_else(selected_module);
 
-    let module = requested.filter(|requested| {
-        discover_modules(&project)
-            .map(|modules| modules.iter().any(|module| module.name == *requested))
-            .unwrap_or(false)
-    });
+    let modules: Vec<ModuleInfo> = discover_modules(&project).unwrap_or_default();
+    let module: Option<String> =
+        requested.filter(|requested| modules.iter().any(|module| module.name == *requested));
+    if id == "run" {
+        if let Some(name) = module.as_deref() {
+            if modules
+                .iter()
+                .any(|candidate| candidate.name == name && is_library_product(&candidate.product))
+            {
+                let message: String = format!("Library module {name} cannot be run");
+                host::notify(NotificationLevel::Warning, title, &message);
+                host::refresh_view(VIEW_ID);
+                return Err(Error::Invalid(message));
+            }
+        }
+        return start_ide_run(module.as_deref(), title, toolchain.run_config);
+    }
     let use_module = module_filter_enabled() && module.is_some() && supports_module_flag(id);
     let args = command_args(id, if use_module { module.as_deref() } else { None });
 
-    let mut display = String::from("kotlin");
+    let mut display = String::from(toolchain.program);
     for arg in &args {
         display.push(' ');
         display.push_str(arg);
@@ -387,7 +436,7 @@ fn run_kotlin_command(
     task.report(0, None, Some("Starting"));
 
     let command = Command {
-        program: "kotlin".into(),
+        program: toolchain.program.into(),
         args: args.clone(),
         env: Vec::new(),
     };
@@ -441,6 +490,23 @@ fn run_kotlin_command(
     }
 }
 
+/// Starts the module run as a plugin-owned IDE run configuration. The IDE Run
+/// window owns Stop/Rerun and streams output live, so a long-running Kotlin
+/// application no longer blocks a synchronous command call.
+fn start_ide_run(module: Option<&str>, title: &str, config: &str) -> Result<Option<String>, Error> {
+    let use_module = module_filter_enabled() && module.is_some() && supports_module_flag("run");
+    let extra: Vec<String> = match module {
+        Some(name) if use_module => vec![module_flag("run").into(), name.into()],
+        _ => Vec::new(),
+    };
+    host::start_run(config, &extra, false)?;
+    let message = format!(
+        "{title} started in the IDE Run window. Use Stop there to end the process; its result is reported in this window."
+    );
+    host::notify(NotificationLevel::Info, title, &message);
+    Ok(Some(message))
+}
+
 fn command_args(id: &str, module: Option<&str>) -> Vec<String> {
     let mut args: Vec<String> = match id {
         "build" => vec!["build".into()],
@@ -470,14 +536,77 @@ fn parse_module_command(key: &str) -> Option<(&str, &str)> {
     Some((module, command))
 }
 
-fn module_command_detail(command: &str, module: &str) -> String {
+fn module_command_detail(command: &str, module: &str, program: &str) -> String {
     match command {
-        "build" => format!("kotlin build --module {module}"),
-        "run" => format!("kotlin run --module {module}"),
-        "test" => format!("kotlin test --include-module {module}"),
-        "check" => format!("kotlin check --module {module}"),
-        "show-settings" => format!("kotlin show settings --module {module}"),
-        other => format!("kotlin {other}"),
+        "build" => format!("{program} build --module {module}"),
+        "run" => format!("{program} run --module {module}"),
+        "test" => format!("{program} test --include-module {module}"),
+        "check" => format!("{program} check --module {module}"),
+        "show-settings" => format!("{program} show settings --module {module}"),
+        other => format!("{program} {other}"),
+    }
+}
+
+fn project_command_detail(program: &str, detail: &str) -> String {
+    detail
+        .strip_prefix("kotlin ")
+        .map(|rest| format!("{program} {rest}"))
+        .unwrap_or_else(|| detail.to_string())
+}
+
+fn is_library_product(product: &str) -> bool {
+    let product: &str = product.trim();
+    product == "lib" || product.rsplit('/').next() == Some("lib")
+}
+
+fn module_commands(product: &str) -> &'static [(&'static str, &'static str)] {
+    if is_library_product(product) {
+        LIBRARY_MODULE_COMMANDS
+    } else {
+        RUNNABLE_MODULE_COMMANDS
+    }
+}
+
+fn selected_module_is_library(modules: &[ModuleInfo], selected: Option<&str>) -> bool {
+    let Some(name) = selected else {
+        return false;
+    };
+    modules
+        .iter()
+        .any(|module| module.name == name && is_library_product(&module.product))
+}
+
+fn push_module_items(
+    items: &mut Vec<TreeItem>,
+    modules: &[&ModuleInfo],
+    parent: &str,
+    icon: &str,
+    program: &str,
+) {
+    for module in modules {
+        let label: String = if module.selected {
+            format!("* {}", module.name)
+        } else {
+            module.name.clone()
+        };
+        let module_key: String = format!("module:{}", module.name);
+        let module_expanded: bool = is_node_expanded(&module_key, true);
+        items.push(
+            TreeItem::new(&module_key, &label)
+                .parent(parent)
+                .icon(icon)
+                .detail(&module.product)
+                .expandable(module_expanded),
+        );
+        for (key, label) in module_commands(&module.product) {
+            let detail: String = module_command_detail(key, &module.name, program);
+            items.push(
+                TreeItem::new(&module_command_key(&module.name, key), *label)
+                    .parent(&module_key)
+                    .icon("run")
+                    .detail(&detail),
+            );
+        }
     }
 }
 
@@ -559,6 +688,26 @@ fn command_title(id: &str) -> &'static str {
         "show-settings" => "Show effective settings",
         "update" => "Update CLI",
         _ => "Kotlin Toolchain",
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ToolchainSelection {
+    program: &'static str,
+    run_config: &'static str,
+}
+
+fn selected_toolchain() -> ToolchainSelection {
+    if host::setting_bool("useProjectKotlin").unwrap_or(false) {
+        ToolchainSelection {
+            program: PROJECT_KOTLIN_PROGRAM,
+            run_config: RUN_CONFIG_PROJECT_ID,
+        }
+    } else {
+        ToolchainSelection {
+            program: KOTLIN_PROGRAM,
+            run_config: RUN_CONFIG_ID,
+        }
     }
 }
 
@@ -709,48 +858,11 @@ fn render_dependency_view() -> Result<View, Error> {
         .ok()
         .flatten()
         .unwrap_or_else(|| "form".into());
-    if mode == "results" {
-        let results = load_dependencies();
-        let selected = selected_dependency_index();
-        let body = if results.is_empty() {
-            Body::Message("No dependencies found; run a search first".into())
-        } else {
-            let items = results
-                .iter()
-                .enumerate()
-                .map(|(index, dependency)| {
-                    let marker = if Some(index) == selected { "* " } else { "" };
-                    TreeItem::new(
-                        &format!("dep:{index}"),
-                        &format!("{marker}{}", dependency.artifact_id),
-                    )
-                    .icon("package")
-                    .detail(&dependency_detail(dependency))
-                })
-                .collect();
-            Body::Tree(items)
-        };
-        let status = match selected.and_then(|index| results.get(index)) {
-            Some(dependency) => format!(
-                "Selected: {} · {} result(s)",
-                dependency.artifact_id,
-                results.len()
-            ),
-            None => format!("{} dependencies from klibs.io", results.len()),
-        };
-        return Ok(View::new(body)
-            .button(Button::new("search", "Search").icon("search"))
-            .button(Button::new("edit", "Edit query").icon("edit"))
-            .button(Button::new("copy", "Copy selected").icon("copy"))
-            .button(Button::new("open-klibs", "Open on klibs.io").icon("help"))
-            .status(&status));
-    }
-
     if mode == "detail" {
         let results = load_dependencies();
         let Some(dependency) = resolve_dependency(&results, selected_dependency_index()) else {
             return Ok(View::message("No dependency selected")
-                .button(Button::new("back", "Back to results").icon("undo"))
+                .button(Button::new("back", "Back to search").icon("undo"))
                 .button(Button::new("search", "Search").icon("search")));
         };
         let detail_expanded: bool = is_node_expanded("detail", true);
@@ -816,30 +928,108 @@ fn render_dependency_view() -> Result<View, Error> {
                 .detail(&dependency.scm_link),
         );
         return Ok(View::new(Body::Tree(items))
-            .button(Button::new("back", "Back to results").icon("undo"))
+            .button(Button::new("back", "Back to search").icon("undo"))
             .button(Button::new("copy", "Copy selected").icon("copy"))
             .button(Button::new("open-klibs", "Open on klibs.io").icon("help"))
             .button(Button::new("search", "Search").icon("search"))
             .status(&format!("{} · klibs.io", dependency_coordinate(dependency))));
     }
 
-    let query = stored_dependency_query();
-    let platform = stored_dependency_platform();
-    let body = Body::Form(vec![
-        Field::new("query", "Search query", FieldValue::Text(query)),
+    let results = load_dependencies();
+    let selected: Option<usize> = selected_dependency_index()
+        .filter(|index| results.get(*index).is_some())
+        .or_else(|| (!results.is_empty()).then_some(0));
+    let mut fields = vec![
+        Field::new(
+            "query",
+            "Search query",
+            FieldValue::Text(stored_dependency_query()),
+        ),
         Field::new(
             "platform",
             "Platform",
             FieldValue::Choice(
                 PLATFORMS.iter().map(|value| (*value).to_string()).collect(),
-                platform,
+                stored_dependency_platform(),
             ),
         ),
-    ]);
-    Ok(View::new(body)
-        .button(Button::new("search", "Search").icon("search"))
-        .button(Button::new("docs", "klibs.io").icon("help"))
-        .status("Search Kotlin Multiplatform dependencies on klibs.io"))
+    ];
+    if results.is_empty() {
+        fields.push(Field::new(
+            "results",
+            "Results",
+            FieldValue::label("No dependencies found"),
+        ));
+    } else {
+        let options: Vec<String> = results
+            .iter()
+            .enumerate()
+            .map(|(index, dependency)| dependency_choice_label(index, dependency))
+            .collect();
+        let choice = selected
+            .and_then(|index| options.get(index).cloned())
+            .unwrap_or_default();
+        fields.push(Field::new(
+            "results",
+            "Results",
+            FieldValue::Choice(options, choice),
+        ));
+        if let Some(dependency) = selected.and_then(|index| results.get(index)) {
+            let platforms: String = if dependency.platforms.is_empty() {
+                "any".into()
+            } else {
+                dependency.platforms.join(", ")
+            };
+            let license: String = if dependency.license.is_empty() {
+                "unknown".into()
+            } else {
+                dependency.license.clone()
+            };
+            fields.extend([
+                Field::new(
+                    "coordinate",
+                    "Coordinate",
+                    FieldValue::label(&dependency_coordinate(dependency)),
+                ),
+                Field::new(
+                    "version",
+                    "Latest version",
+                    FieldValue::label(&dependency.version),
+                ),
+                Field::new("license", "License", FieldValue::label(&license)),
+                Field::new("platforms", "Platforms", FieldValue::label(&platforms)),
+                Field::new(
+                    "description",
+                    "Description",
+                    FieldValue::label(&short_text(&dependency.description, 160)),
+                ),
+                Field::new(
+                    "summary",
+                    "Summary",
+                    FieldValue::label(&dependency_detail(dependency)),
+                ),
+            ]);
+        }
+    }
+    let status = match selected.and_then(|index| results.get(index)) {
+        Some(dependency) => format!(
+            "Selected: {} · {} result(s)",
+            dependency_coordinate(dependency),
+            results.len()
+        ),
+        None => format!("{} dependencies from klibs.io", results.len()),
+    };
+    let mut view =
+        View::new(Body::Form(fields)).button(Button::new("search", "Search").icon("search"));
+    if selected.is_some() {
+        view = view
+            .button(Button::new("details", "Details").icon("info"))
+            .button(Button::new("copy", "Copy selected").icon("copy"))
+            .button(Button::new("open-klibs", "Open on klibs.io").icon("help"));
+    } else {
+        view = view.button(Button::new("docs", "klibs.io").icon("help"));
+    }
+    Ok(view.status(&status))
 }
 
 fn handle_dependency_view(event: ViewEvent) -> Result<(), Error> {
@@ -848,8 +1038,8 @@ fn handle_dependency_view(event: ViewEvent) -> Result<(), Error> {
             "search" => {
                 search_dependencies()?;
             }
-            "edit" => storage::set(DEP_MODE_KEY, "form")?,
-            "back" => storage::set(DEP_MODE_KEY, "results")?,
+            "details" => storage::set(DEP_MODE_KEY, "detail")?,
+            "edit" | "back" => storage::set(DEP_MODE_KEY, "form")?,
             "copy" => {
                 copy_selected_dependency()?;
                 return Ok(());
@@ -870,12 +1060,22 @@ fn handle_dependency_view(event: ViewEvent) -> Result<(), Error> {
             _ => return Ok(()),
         },
         ViewEvent::Field(key, value) => {
+            // Text input must not redraw on every keystroke; a choice needs an immediate redraw.
             match key.as_str() {
-                "query" => storage::set(DEP_QUERY_KEY, &value)?,
+                "query" => {
+                    storage::set(DEP_QUERY_KEY, &value)?;
+                    return Ok(());
+                }
                 "platform" => storage::set(DEP_PLATFORM_KEY, &value)?,
-                _ => {}
+                "results" => {
+                    let results = load_dependencies();
+                    match dependency_index_from_choice(&results, &value) {
+                        Some(index) => storage::set(DEP_SELECTED_KEY, &index.to_string())?,
+                        None => return Ok(()),
+                    }
+                }
+                _ => return Ok(()),
             }
-            return Ok(());
         }
         ViewEvent::Select(key) => {
             if let Some(index) = dependency_index(&key) {
@@ -944,7 +1144,7 @@ fn search_dependencies() -> Result<usize, Error> {
         DEP_RESULTS_KEY,
         &dependencies_to_json(&dependencies).to_string(),
     )?;
-    storage::set(DEP_MODE_KEY, "results")?;
+    storage::set(DEP_MODE_KEY, "form")?;
     storage::set(DEP_SELECTED_KEY, "0")?;
 
     let channel = output_channel();
@@ -995,6 +1195,17 @@ fn stored_dependency_platform() -> String {
 fn dependency_index(key: &str) -> Option<usize> {
     key.strip_prefix("dep:")
         .and_then(|value| value.parse::<usize>().ok())
+}
+
+fn dependency_choice_label(index: usize, dependency: &DependencyResult) -> String {
+    format!("{}. {}", index + 1, dependency_coordinate(dependency))
+}
+
+fn dependency_index_from_choice(dependencies: &[DependencyResult], value: &str) -> Option<usize> {
+    let (number, _) = value.split_once(". ")?;
+    let index = number.parse::<usize>().ok()?.checked_sub(1)?;
+    let dependency = dependencies.get(index)?;
+    (dependency_choice_label(index, dependency) == value).then_some(index)
 }
 
 fn selected_dependency_index() -> Option<usize> {
@@ -1235,17 +1446,236 @@ mod tests {
 
     #[test]
     fn formats_module_command_details() {
-        let build = module_command_detail("build", "app");
-        let test = module_command_detail("test", "app");
+        let build = module_command_detail("build", "app", KOTLIN_PROGRAM);
+        let test = module_command_detail("test", "app", KOTLIN_PROGRAM);
         assert_eq!(build, "kotlin build --module app", "build uses --module");
         assert_eq!(
             test, "kotlin test --include-module app",
             "test uses --include-module"
         );
         assert_eq!(
+            module_command_detail("build", "app", PROJECT_KOTLIN_PROGRAM),
+            "kotlin-project build --module app",
+            "details must reflect the selected toolchain"
+        );
+        assert_eq!(
+            project_command_detail(PROJECT_KOTLIN_PROGRAM, "kotlin clean"),
+            "kotlin-project clean"
+        );
+        assert_eq!(
+            project_command_detail(PROJECT_KOTLIN_PROGRAM, "Search klibs.io"),
+            "Search klibs.io"
+        );
+        assert_eq!(
             tree_state_key("modules"),
             "kotlin-toolchain.tree-expanded.modules",
             "tree state keys must be namespaced"
+        );
+    }
+
+    #[test]
+    fn selects_toolchain_from_setting() {
+        use openidea_plugin::mock::MockHost;
+
+        let _mock = MockHost::install();
+        assert_eq!(
+            selected_toolchain(),
+            ToolchainSelection {
+                program: KOTLIN_PROGRAM,
+                run_config: RUN_CONFIG_ID,
+            },
+            "the default toolchain must remain the configured system Kotlin"
+        );
+
+        _mock.set_setting("useProjectKotlin", "true");
+        assert_eq!(
+            selected_toolchain(),
+            ToolchainSelection {
+                program: PROJECT_KOTLIN_PROGRAM,
+                run_config: RUN_CONFIG_PROJECT_ID,
+            }
+        );
+    }
+
+    #[test]
+    fn distinguishes_library_modules() {
+        assert!(is_library_product("kmp/lib"), "kmp/lib is a library");
+        assert!(is_library_product("jvm/lib"), "jvm/lib is a library");
+        assert!(is_library_product("lib"), "bare lib is a library");
+        assert!(
+            !is_library_product("kmp/app"),
+            "kmp/app is a runnable application"
+        );
+        assert!(
+            !is_library_product("kmp/library"),
+            "similar words must not match the lib suffix"
+        );
+        let modules = vec![ModuleInfo {
+            name: "core".into(),
+            path: "core/module.yaml".into(),
+            product: "kmp/lib".into(),
+            selected: false,
+        }];
+        assert!(
+            selected_module_is_library(&modules, Some("core")),
+            "core must be detected as a selected library module"
+        );
+    }
+
+    #[test]
+    fn launches_kotlin_run_as_an_ide_configuration() {
+        use openidea_plugin::mock::MockHost;
+
+        let mock = MockHost::install().with_capabilities(&["project.read", "process:kotlin"]);
+        mock.set_project_root(Some("/project"));
+        mock.add_file("module.yaml", "product: jvm/app\n");
+        mock.add_file("Main.kt", "fun main() {}\n");
+
+        // The static runDetector from plugin.toml is modeled in the mock.
+        mock.set_run_configurations(vec![openidea_plugin::PluginRunConfiguration {
+            id: RUN_CONFIG_ID.into(),
+            name: "Kotlin Toolchain: Run".into(),
+            program: "kotlin".into(),
+            args: vec!["run".into()],
+            cwd: None,
+            test: false,
+            framework: None,
+        }]);
+
+        let mut plugin = KotlinToolchain::default();
+        plugin
+            .run_command("run", &mock.invocation(), Some("project"))
+            .unwrap();
+
+        let runs = mock.configuration_runs();
+        assert_eq!(runs.len(), 1);
+        assert_eq!(runs[0].1, RUN_CONFIG_ID);
+        assert_eq!(runs[0].2, vec!["--module", "project"]);
+        assert!(!runs[0].3, "Run must not be launched in debug mode");
+    }
+
+    #[test]
+    fn launches_project_run_configuration_when_enabled() {
+        use openidea_plugin::mock::MockHost;
+
+        let mock =
+            MockHost::install().with_capabilities(&["project.read", "process:kotlin-project"]);
+        mock.set_project_root(Some("/project"));
+        mock.add_file("module.yaml", "product: jvm/app\n");
+        mock.add_file("Main.kt", "fun main() {}\n");
+        mock.set_setting("useProjectKotlin", "true");
+        mock.set_run_configurations(vec![
+            openidea_plugin::PluginRunConfiguration {
+                id: RUN_CONFIG_ID.into(),
+                name: "Kotlin Toolchain: Run".into(),
+                program: KOTLIN_PROGRAM.into(),
+                args: vec!["run".into()],
+                cwd: None,
+                test: false,
+                framework: None,
+            },
+            openidea_plugin::PluginRunConfiguration {
+                id: RUN_CONFIG_PROJECT_ID.into(),
+                name: "Kotlin Toolchain: Run (project Kotlin)".into(),
+                program: PROJECT_KOTLIN_PROGRAM.into(),
+                args: vec!["run".into()],
+                cwd: None,
+                test: false,
+                framework: None,
+            },
+        ]);
+
+        let mut plugin = KotlinToolchain::default();
+        plugin
+            .run_command("run", &mock.invocation(), Some("project"))
+            .unwrap();
+
+        let runs = mock.configuration_runs();
+        assert_eq!(runs.len(), 1);
+        assert_eq!(runs[0].1, RUN_CONFIG_PROJECT_ID);
+        assert_eq!(runs[0].2, vec!["--module", "project"]);
+    }
+
+    #[test]
+    fn uses_project_process_for_commands_when_enabled() {
+        use openidea_plugin::mock::MockHost;
+
+        let mock =
+            MockHost::install().with_capabilities(&["project.read", "process:kotlin-project"]);
+        mock.set_project_root(Some("/project"));
+        mock.add_file("module.yaml", "product: jvm/app\n");
+        mock.add_file("Main.kt", "fun main() {}\n");
+        mock.set_setting("useProjectKotlin", "true");
+        mock.on_process(PROJECT_KOTLIN_PROGRAM, |_, _| {
+            Ok(openidea_plugin::ProcessOutput {
+                status: Some(0),
+                stdout: String::new(),
+                stderr: String::new(),
+            })
+        });
+
+        let mut plugin = KotlinToolchain::default();
+        plugin
+            .run_command("build", &mock.invocation(), None)
+            .unwrap();
+
+        let runs = mock.process_runs();
+        assert_eq!(runs.len(), 1);
+        assert_eq!(runs[0].program, PROJECT_KOTLIN_PROGRAM);
+        assert_eq!(runs[0].args, vec!["build"]);
+    }
+
+    #[test]
+    fn library_modules_have_no_run_command() {
+        let library_commands: &[(&str, &str)] = module_commands("kmp/lib");
+        let app_commands: &[(&str, &str)] = module_commands("kmp/app");
+        assert!(
+            !library_commands.iter().any(|(id, _)| *id == "run"),
+            "library modules must not offer Run"
+        );
+        assert!(
+            app_commands.iter().any(|(id, _)| *id == "run"),
+            "application modules must offer Run"
+        );
+    }
+
+    #[test]
+    fn maps_dependency_choice_back_to_result_index() {
+        let dependencies = vec![
+            DependencyResult {
+                group_id: "io.ktor".into(),
+                artifact_id: "ktor-client-core".into(),
+                version: "3.0.0".into(),
+                description: String::new(),
+                platforms: Vec::new(),
+                license: String::new(),
+                scm_link: String::new(),
+            },
+            DependencyResult {
+                group_id: "org.jetbrains.compose".into(),
+                artifact_id: "runtime".into(),
+                version: "1.7.0".into(),
+                description: String::new(),
+                platforms: Vec::new(),
+                license: String::new(),
+                scm_link: String::new(),
+            },
+        ];
+        let first = dependency_choice_label(0, &dependencies[0]);
+        let second = dependency_choice_label(1, &dependencies[1]);
+        assert_eq!(first, "1. io.ktor:ktor-client-core:3.0.0");
+        assert_eq!(dependency_index_from_choice(&dependencies, &first), Some(0));
+        assert_eq!(
+            dependency_index_from_choice(&dependencies, &second),
+            Some(1)
+        );
+        assert_eq!(
+            dependency_index_from_choice(&dependencies, "3. io.ktor:ktor-client-core:3.0.0"),
+            None
+        );
+        assert_eq!(
+            dependency_index_from_choice(&dependencies, "io.ktor:ktor-client-core:3.0.0"),
+            None
         );
     }
 
