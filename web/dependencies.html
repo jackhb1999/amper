@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+__KOTLIN_TOOLCHAIN_STYLE__
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="toolbar">
+    <div class="search-box">
+      <span class="search-icon" aria-hidden="true"></span>
+      <input id="query" type="search" autocomplete="off" spellcheck="false" placeholder="Search Kotlin libraries" aria-label="Search Kotlin libraries">
+    </div>
+    <span class="divider" aria-hidden="true"></span>
+    <label class="platform-field" for="platform">
+      <span class="platform-label" id="platform-label">Platform</span>
+      <select class="platform" id="platform" aria-label="Platform"></select>
+    </label>
+    <button class="primary" id="search" type="button">Search</button>
+  </div>
+  <div class="workspace">
+    <section class="panel">
+      <div class="panel-head"><strong id="results-title">Results</strong><span id="status"></span></div>
+      <div class="results" id="results"></div>
+    </section>
+    <aside class="panel detail" id="detail"></aside>
+  </div>
+  <div class="statusbar"><span id="footer"></span><button class="link" id="docs" type="button">klibs.io</button></div>
+</div>
+<div class="toast" id="toast" role="status"></div>
+<script id="initial-state" type="application/json">{}</script>
+<script>
+__KOTLIN_TOOLCHAIN_SCRIPT__
+</script>
+</body>
+</html>

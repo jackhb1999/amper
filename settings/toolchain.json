@@ -29,6 +29,12 @@
       "title": "Use the project's bundled Kotlin CLI",
       "description": "When on, commands use process:kotlin-project instead of process:kotlin. First go to Settings > Plugins and, for this plugin's process:kotlin-project grant, choose the project's kotlin.bat (Windows) or kotlin (Unix) as the executable. Leave off to use the configured system Kotlin (process:kotlin).",
       "default": false
+    },
+    "showNewProject": {
+      "type": "boolean",
+      "title": "Show the New Kotlin Project action",
+      "description": "Show the New Project command, its Tools menu entries, and the project wizard in Settings, the command palette and the tool window. Off by default.",
+      "default": false
     }
   }
 }

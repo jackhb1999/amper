@@ -9,22 +9,86 @@ use openidea_plugin::views::{
     Body, Button, Field, FieldValue, TreeItem, View, ViewEvent, Viewport, Views,
 };
 use openidea_plugin::{
-    Context, Error, Event, EventKind, HttpRequest, Invocation, LogLevel, NotificationLevel, Plugin,
-    register_plugin,
+    Context, ContextValue, Error, Event, EventKind, HttpRequest, Invocation, LogLevel,
+    NotificationLevel, Plugin, register_plugin,
 };
 use serde_json::{Map, Value, json};
+use std::fmt;
+
+/// A CLI action offered under a module node of the tool window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ModuleCommand {
+    id: &'static str,
+    label: &'static str,
+}
+
+/// A CLI action offered under the "Commands" node, with a display hint.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ProjectCommand {
+    id: &'static str,
+    label: &'static str,
+    detail: &'static str,
+}
+
+/// A template choice in the new-project wizard.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ProjectTemplate {
+    key: &'static str,
+    label: &'static str,
+}
+
+/// A file written by the Toolchain plugin scaffold.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ScaffoldFile {
+    path: &'static str,
+    contents: String,
+}
+
+/// Search state reported to the sandboxed dependency page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DependencyStatus {
+    Idle,
+    Loading,
+    Error,
+}
+
+impl fmt::Display for DependencyStatus {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let name = match self {
+            Self::Idle => "idle",
+            Self::Loading => "loading",
+            Self::Error => "error",
+        };
+        f.write_str(name)
+    }
+}
 
 const VIEW_ID: &str = "kotlin-toolchain";
 const DEPENDENCY_VIEW_ID: &str = "kotlin-dependencies";
+const NEW_VIEW_ID: &str = "kotlin-new-project";
 const SELECTED_MODULE_KEY: &str = "kotlin-toolchain.selected-module";
 const TREE_EXPANDED_PREFIX: &str = "kotlin-toolchain.tree-expanded.";
-const DEP_QUERY_KEY: &str = "kotlin-toolchain.dependency-query";
-const DEP_PLATFORM_KEY: &str = "kotlin-toolchain.dependency-platform";
-const DEP_RESULTS_KEY: &str = "kotlin-toolchain.dependency-results";
-const DEP_MODE_KEY: &str = "kotlin-toolchain.dependency-mode";
-const DEP_SELECTED_KEY: &str = "kotlin-toolchain.dependency-selected";
+const DEPENDENCY_QUERY_KEY: &str = "kotlin-toolchain.dependency-query";
+const DEPENDENCY_PLATFORM_KEY: &str = "kotlin-toolchain.dependency-platform";
+const DEPENDENCY_RESULTS_KEY: &str = "kotlin-toolchain.dependency-results";
+const DEPENDENCY_SELECTED_KEY: &str = "kotlin-toolchain.dependency-selected";
+const NEW_TEMPLATE_KEY: &str = "kotlin-toolchain.new-template";
+const NEW_NAME_KEY: &str = "kotlin-toolchain.new-name";
+const NEW_ID_KEY: &str = "kotlin-toolchain.new-id";
+const NEW_PARENT_KEY: &str = "kotlin-toolchain.new-parent";
+const NEW_TARGETS_KEY: &str = "kotlin-toolchain.new-targets";
+const NEW_TEMPLATE_ID_KEY: &str = "kotlin-toolchain.new-template-id";
+const NEW_NO_GIT_KEY: &str = "kotlin-toolchain.new-no-git";
+const NEW_NO_AI_KEY: &str = "kotlin-toolchain.new-no-ai";
+const NEW_OVERWRITE_KEY: &str = "kotlin-toolchain.new-overwrite";
+const NEW_NEW_WINDOW_KEY: &str = "kotlin-toolchain.new-new-window";
+const NEW_PROJECT_CONTEXT_KEY: &str = "newProjectVisible";
 const DOCS_URL: &str = "https://kotlin-toolchain.org/latest/";
 const CLI_DOCS_URL: &str = "https://kotlin-toolchain.org/latest/cli/";
+const USER_GUIDE_URL: &str = "https://kotlin-toolchain.org/latest/user-guide";
+const PLUGIN_GUIDE_URL: &str = "https://kotlin-toolchain.org/latest/user-guide/plugins/overview";
+const KMP_WIZARD_URL: &str = "https://kmp.jetbrains.com/?android=true&ios=true&iosui=compose&includeTests=true&buildSystem=kotlin";
+const KTOR_WIZARD_URL: &str = "https://start.ktor.io/settings?name=ktor-sample&website=example.com&artifact=com.example.ktor-sample&kotlinVersion=2.5.0&ktorVersion=3.6.3&buildSystem=AMPER&buildSystemArgs.version_catalog=true&engine=NETTY&configurationIn=YAML&addSampleCode=true&plugins=";
 const KLIBS_URL: &str = "https://klibs.io/";
 const KLIBS_API: &str = "https://api.klibs.io";
 const DEFAULT_OUTPUT_CHANNEL: &str = "Kotlin Toolchain";
@@ -48,26 +112,113 @@ const PLATFORMS: &[&str] = &[
     "MacOS",
     "Windows",
 ];
-const RUNNABLE_MODULE_COMMANDS: &[(&str, &str)] = &[
-    ("build", "Build"),
-    ("run", "Run"),
-    ("test", "Test"),
-    ("check", "Check"),
-    ("show-settings", "Show effective settings"),
+const RUNNABLE_MODULE_COMMANDS: &[ModuleCommand] = &[
+    ModuleCommand {
+        id: "build",
+        label: "Build",
+    },
+    ModuleCommand {
+        id: "run",
+        label: "Run",
+    },
+    ModuleCommand {
+        id: "test",
+        label: "Test",
+    },
+    ModuleCommand {
+        id: "check",
+        label: "Check",
+    },
+    ModuleCommand {
+        id: "show-settings",
+        label: "Show effective settings",
+    },
 ];
-const LIBRARY_MODULE_COMMANDS: &[(&str, &str)] = &[
-    ("build", "Build"),
-    ("test", "Test"),
-    ("check", "Check"),
-    ("show-settings", "Show effective settings"),
+const LIBRARY_MODULE_COMMANDS: &[ModuleCommand] = &[
+    ModuleCommand {
+        id: "build",
+        label: "Build",
+    },
+    ModuleCommand {
+        id: "test",
+        label: "Test",
+    },
+    ModuleCommand {
+        id: "check",
+        label: "Check",
+    },
+    ModuleCommand {
+        id: "show-settings",
+        label: "Show effective settings",
+    },
 ];
-const PROJECT_COMMANDS: &[(&str, &str, &str)] = &[
-    ("clean", "Clean", "kotlin clean"),
-    ("show-modules", "Show modules", "kotlin show modules"),
-    ("update", "Update CLI", "kotlin update"),
-    ("install", "Installation help", "kotlin-toolchain.org"),
-    ("find-dependency", "Find dependency", "Search klibs.io"),
+const PROJECT_COMMANDS: &[ProjectCommand] = &[
+    ProjectCommand {
+        id: "clean",
+        label: "Clean",
+        detail: "kotlin clean",
+    },
+    ProjectCommand {
+        id: "show-modules",
+        label: "Show modules",
+        detail: "kotlin show modules",
+    },
+    ProjectCommand {
+        id: "update",
+        label: "Update CLI",
+        detail: "kotlin update",
+    },
+    ProjectCommand {
+        id: "install",
+        label: "Installation help",
+        detail: "kotlin-toolchain.org",
+    },
+    ProjectCommand {
+        id: "find-dependency",
+        label: "Find dependency",
+        detail: "Search klibs.io",
+    },
 ];
+const NEW_TEMPLATES: &[ProjectTemplate] = &[
+    ProjectTemplate {
+        key: "compose-kmp",
+        label: "Compose Multiplatform app",
+    },
+    ProjectTemplate {
+        key: "ktor",
+        label: "Ktor server (AMPER)",
+    },
+    ProjectTemplate {
+        key: "kmp-lib",
+        label: "Kotlin Multiplatform library",
+    },
+    ProjectTemplate {
+        key: "jvm-cli",
+        label: "JVM console application",
+    },
+    ProjectTemplate {
+        key: "toolchain-plugin",
+        label: "Toolchain plugin (build-config)",
+    },
+];
+const NEW_TARGETS: &[&str] = &[
+    "android, ios",
+    "android, ios, desktop",
+    "android, ios, desktop, web",
+    "android, ios, server",
+    "desktop",
+    "web",
+    "server",
+];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum NewTemplate {
+    ComposeKmp,
+    Ktor,
+    KmpLibrary,
+    JvmConsole,
+    ToolchainPlugin,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct ModuleInfo {
@@ -103,6 +254,7 @@ impl Plugin for KotlinToolchain {
         let _ = host::subscribe(EventKind::FilesChanged);
         let _ = host::subscribe(EventKind::SettingsChanged);
         let _ = host::subscribe(EventKind::RunExited);
+        sync_new_project_visibility();
         Ok(())
     }
 
@@ -116,6 +268,21 @@ impl Plugin for KotlinToolchain {
         ctx: &Invocation,
         arg: Option<&str>,
     ) -> Result<Option<String>, Error> {
+        sync_new_project_visibility();
+        match id {
+            "new-project" => {
+                initialize_new_project_form(ctx, arg)?;
+                host::reveal_view(NEW_VIEW_ID)?;
+                host::refresh_view(NEW_VIEW_ID);
+                return Ok(Some("Kotlin project wizard opened".into()));
+            }
+            "new-project-guide" => {
+                host::open_url(USER_GUIDE_URL)?;
+                return Ok(Some("Kotlin Toolchain user guide opened".into()));
+            }
+            "create-project" => return create_project(ctx),
+            _ => {}
+        }
         if !project_supported(ctx) {
             return Ok(Some("Kotlin Toolchain is inactive for this project".into()));
         }
@@ -141,13 +308,13 @@ impl Plugin for KotlinToolchain {
                 host::reveal_view(DEPENDENCY_VIEW_ID)?;
                 let message: String =
                     if let Some(query) = arg.map(str::trim).filter(|query| !query.is_empty()) {
-                        storage::set(DEP_QUERY_KEY, query)?;
+                        storage::set(DEPENDENCY_QUERY_KEY, query)?;
                         let count: usize = search_dependencies()?;
                         format!("{count} dependencies found on klibs.io")
                     } else {
                         "Dependency search opened".into()
                     };
-                host::refresh_view(DEPENDENCY_VIEW_ID);
+                send_dependency_state(DependencyStatus::Idle, "", "")?;
                 Ok(Some(message))
             }
             "build" | "run" | "test" | "check" | "clean" | "show-modules" | "show-settings"
@@ -157,6 +324,7 @@ impl Plugin for KotlinToolchain {
     }
 
     fn handle_events(&mut self, events: &[Event], ctx: &Invocation) {
+        sync_new_project_visibility();
         for event in events {
             if let Some(exit) = event.run_exited() {
                 let (level, message) = if exit.killed {
@@ -207,7 +375,6 @@ impl Plugin for KotlinToolchain {
         });
         if relevant {
             host::refresh_view(VIEW_ID);
-            host::refresh_view(DEPENDENCY_VIEW_ID);
         }
     }
 }
@@ -219,6 +386,9 @@ impl Views for KotlinToolchain {
         _viewport: Option<Viewport>,
         ctx: &Invocation,
     ) -> Result<View, Error> {
+        if view == NEW_VIEW_ID {
+            return render_new_project_view(ctx);
+        }
         if !project_supported(ctx) {
             return Ok(inactive_view());
         }
@@ -289,12 +459,12 @@ impl Views for KotlinToolchain {
                 .icon("folder")
                 .expandable(commands_expanded),
         );
-        for (key, label, detail) in PROJECT_COMMANDS {
+        for command in PROJECT_COMMANDS {
             items.push(
-                TreeItem::new(&format!("command:{key}"), *label)
+                TreeItem::new(&format!("command:{}", command.id), command.label)
                     .parent("commands")
                     .icon("run")
-                    .detail(&project_command_detail(toolchain.program, *detail)),
+                    .detail(&project_command_detail(toolchain.program, command.detail)),
             );
         }
 
@@ -323,6 +493,9 @@ impl Views for KotlinToolchain {
     }
 
     fn handle(&mut self, view: &str, event: ViewEvent, ctx: &Invocation) -> Result<(), Error> {
+        if view == NEW_VIEW_ID {
+            return handle_new_project_view(event, ctx);
+        }
         if !project_supported(ctx) {
             return Ok(());
         }
@@ -340,7 +513,7 @@ impl Views for KotlinToolchain {
                 "settings" => host::open_settings(Some("toolchain"))?,
                 "dependencies" => {
                     host::reveal_view(DEPENDENCY_VIEW_ID)?;
-                    host::refresh_view(DEPENDENCY_VIEW_ID);
+                    send_dependency_state(DependencyStatus::Idle, "", "")?;
                     return Ok(());
                 }
                 "build" | "run" | "test" => {
@@ -365,7 +538,7 @@ impl Views for KotlinToolchain {
                     } else if let Some(command) = key.strip_prefix("command:") {
                         if command == "find-dependency" {
                             host::reveal_view(DEPENDENCY_VIEW_ID)?;
-                            host::refresh_view(DEPENDENCY_VIEW_ID);
+                            send_dependency_state(DependencyStatus::Idle, "", "")?;
                             return Ok(());
                         }
                         let module = selected_module();
@@ -559,7 +732,8 @@ fn is_library_product(product: &str) -> bool {
     product == "lib" || product.rsplit('/').next() == Some("lib")
 }
 
-fn module_commands(product: &str) -> &'static [(&'static str, &'static str)] {
+#[must_use]
+fn module_commands(product: &str) -> &'static [ModuleCommand] {
     if is_library_product(product) {
         LIBRARY_MODULE_COMMANDS
     } else {
@@ -598,10 +772,10 @@ fn push_module_items(
                 .detail(&module.product)
                 .expandable(module_expanded),
         );
-        for (key, label) in module_commands(&module.product) {
-            let detail: String = module_command_detail(key, &module.name, program);
+        for command in module_commands(&module.product) {
+            let detail: String = module_command_detail(command.id, &module.name, program);
             items.push(
-                TreeItem::new(&module_command_key(&module.name, key), *label)
+                TreeItem::new(&module_command_key(&module.name, command.id), command.label)
                     .parent(&module_key)
                     .icon("run")
                     .detail(&detail),
@@ -677,6 +851,7 @@ fn supports_module_flag(id: &str) -> bool {
     matches!(id, "build" | "run" | "test" | "check" | "show-settings")
 }
 
+#[must_use]
 fn command_title(id: &str) -> &'static str {
     match id {
         "build" => "Build",
@@ -853,247 +1028,136 @@ fn yaml_scalar(value: &str) -> String {
     }
 }
 
-fn render_dependency_view() -> Result<View, Error> {
-    let mode = storage::get(DEP_MODE_KEY)
-        .ok()
-        .flatten()
-        .unwrap_or_else(|| "form".into());
-    if mode == "detail" {
-        let results = load_dependencies();
-        let Some(dependency) = resolve_dependency(&results, selected_dependency_index()) else {
-            return Ok(View::message("No dependency selected")
-                .button(Button::new("back", "Back to search").icon("undo"))
-                .button(Button::new("search", "Search").icon("search")));
-        };
-        let detail_expanded: bool = is_node_expanded("detail", true);
-        let mut items = vec![
-            TreeItem::new("detail", "Dependency details")
-                .icon("package")
-                .expandable(detail_expanded),
-        ];
-        items.push(
-            TreeItem::new("detail-coordinate", "Coordinate")
-                .parent("detail")
-                .icon("copy")
-                .detail(&dependency_coordinate(dependency)),
-        );
-        items.push(
-            TreeItem::new("detail-version", "Latest version")
-                .parent("detail")
-                .icon("info")
-                .detail(&dependency.version),
-        );
-        if !dependency.license.is_empty() {
-            items.push(
-                TreeItem::new("detail-license", "License")
-                    .parent("detail")
-                    .icon("info")
-                    .detail(&dependency.license),
-            );
-        }
-        if !dependency.description.is_empty() {
-            items.push(
-                TreeItem::new("detail-description", "Description")
-                    .parent("detail")
-                    .icon("info")
-                    .detail(&short_text(&dependency.description, 240)),
-            );
-        }
-        let platforms_expanded: bool = is_node_expanded("detail-platforms", true);
-        items.push(
-            TreeItem::new("detail-platforms", "Platforms")
-                .parent("detail")
-                .icon("folder")
-                .expandable(platforms_expanded),
-        );
-        if dependency.platforms.is_empty() {
-            items.push(
-                TreeItem::new("platform-any", "Any")
-                    .parent("detail-platforms")
-                    .icon("info"),
-            );
-        } else {
-            for platform in &dependency.platforms {
-                items.push(
-                    TreeItem::new(&format!("platform:{platform}"), platform)
-                        .parent("detail-platforms")
-                        .icon("module"),
-                );
-            }
-        }
-        items.push(
-            TreeItem::new("detail-source", "Source")
-                .parent("detail")
-                .icon("github")
-                .detail(&dependency.scm_link),
-        );
-        return Ok(View::new(Body::Tree(items))
-            .button(Button::new("back", "Back to search").icon("undo"))
-            .button(Button::new("copy", "Copy selected").icon("copy"))
-            .button(Button::new("open-klibs", "Open on klibs.io").icon("help"))
-            .button(Button::new("search", "Search").icon("search"))
-            .status(&format!("{} · klibs.io", dependency_coordinate(dependency))));
-    }
+/// The dependency page is a static asset: state arrives through `post_view_message`,
+/// so a state change never changes the frame's document (which would remount it).
+const DEPENDENCY_PAGE_HTML: &str = include_str!("../web/dependencies.html");
+const DEPENDENCY_PAGE_STYLE: &str = include_str!("../web/dependencies.css");
+const DEPENDENCY_PAGE_SCRIPT: &str = include_str!("../web/dependencies.js");
 
+fn render_dependency_view() -> Result<View, Error> {
+    // The host buffers messages until the frame mounts, so the static page gets its
+    // current state without embedding it in the (frame-keyed) document.
+    send_dependency_state(DependencyStatus::Idle, "", "")?;
+    Ok(View::new(Body::Html(dependency_page_html()))
+        .button(Button::new("refresh", "Refresh results").icon("refresh"))
+        .button(Button::new("docs", "klibs.io").icon("help")))
+}
+
+/// The sandbox CSP allows only inline styles and scripts, so the two assets are inlined.
+#[must_use]
+fn dependency_page_html() -> String {
+    DEPENDENCY_PAGE_HTML
+        .replace("__KOTLIN_TOOLCHAIN_STYLE__", DEPENDENCY_PAGE_STYLE)
+        .replace("__KOTLIN_TOOLCHAIN_SCRIPT__", DEPENDENCY_PAGE_SCRIPT)
+}
+
+#[must_use]
+fn dependency_view_state(status: DependencyStatus, error: &str, notice: &str) -> Value {
     let results = load_dependencies();
-    let selected: Option<usize> = selected_dependency_index()
+    let selected = selected_dependency_index()
         .filter(|index| results.get(*index).is_some())
         .or_else(|| (!results.is_empty()).then_some(0));
-    let mut fields = vec![
-        Field::new(
-            "query",
-            "Search query",
-            FieldValue::Text(stored_dependency_query()),
-        ),
-        Field::new(
-            "platform",
-            "Platform",
-            FieldValue::Choice(
-                PLATFORMS.iter().map(|value| (*value).to_string()).collect(),
-                stored_dependency_platform(),
-            ),
-        ),
-    ];
-    if results.is_empty() {
-        fields.push(Field::new(
-            "results",
-            "Results",
-            FieldValue::label("No dependencies found"),
-        ));
-    } else {
-        let options: Vec<String> = results
-            .iter()
-            .enumerate()
-            .map(|(index, dependency)| dependency_choice_label(index, dependency))
-            .collect();
-        let choice = selected
-            .and_then(|index| options.get(index).cloned())
-            .unwrap_or_default();
-        fields.push(Field::new(
-            "results",
-            "Results",
-            FieldValue::Choice(options, choice),
-        ));
-        if let Some(dependency) = selected.and_then(|index| results.get(index)) {
-            let platforms: String = if dependency.platforms.is_empty() {
-                "any".into()
-            } else {
-                dependency.platforms.join(", ")
-            };
-            let license: String = if dependency.license.is_empty() {
-                "unknown".into()
-            } else {
-                dependency.license.clone()
-            };
-            fields.extend([
-                Field::new(
-                    "coordinate",
-                    "Coordinate",
-                    FieldValue::label(&dependency_coordinate(dependency)),
-                ),
-                Field::new(
-                    "version",
-                    "Latest version",
-                    FieldValue::label(&dependency.version),
-                ),
-                Field::new("license", "License", FieldValue::label(&license)),
-                Field::new("platforms", "Platforms", FieldValue::label(&platforms)),
-                Field::new(
-                    "description",
-                    "Description",
-                    FieldValue::label(&short_text(&dependency.description, 160)),
-                ),
-                Field::new(
-                    "summary",
-                    "Summary",
-                    FieldValue::label(&dependency_detail(dependency)),
-                ),
-            ]);
-        }
-    }
-    let status = match selected.and_then(|index| results.get(index)) {
-        Some(dependency) => format!(
-            "Selected: {} · {} result(s)",
-            dependency_coordinate(dependency),
-            results.len()
-        ),
-        None => format!("{} dependencies from klibs.io", results.len()),
-    };
-    let mut view =
-        View::new(Body::Form(fields)).button(Button::new("search", "Search").icon("search"));
-    if selected.is_some() {
-        view = view
-            .button(Button::new("details", "Details").icon("info"))
-            .button(Button::new("copy", "Copy selected").icon("copy"))
-            .button(Button::new("open-klibs", "Open on klibs.io").icon("help"));
-    } else {
-        view = view.button(Button::new("docs", "klibs.io").icon("help"));
-    }
-    Ok(view.status(&status))
+    json!({
+        "type": "state",
+        "locale": host::locale(),
+        "query": stored_dependency_query(),
+        "platform": stored_dependency_platform(),
+        "platforms": PLATFORMS,
+        "results": dependencies_to_json(&results),
+        "selected": selected,
+        "status": status.to_string(),
+        "error": error,
+        "notice": notice,
+    })
+}
+
+fn send_dependency_state(status: DependencyStatus, error: &str, notice: &str) -> Result<(), Error> {
+    let state = dependency_view_state(status, error, notice);
+    host::post_view_message(DEPENDENCY_VIEW_ID, &state.to_string())
 }
 
 fn handle_dependency_view(event: ViewEvent) -> Result<(), Error> {
     match event {
+        ViewEvent::Message(text) => handle_dependency_message(&text),
         ViewEvent::Button(id) => match id.as_str() {
-            "search" => {
-                search_dependencies()?;
-            }
-            "details" => storage::set(DEP_MODE_KEY, "detail")?,
-            "edit" | "back" => storage::set(DEP_MODE_KEY, "form")?,
-            "copy" => {
-                copy_selected_dependency()?;
-                return Ok(());
-            }
-            "open-klibs" => {
-                let results = load_dependencies();
-                let dependency = resolve_dependency(&results, selected_dependency_index());
-                let url: String = dependency
-                    .map(klibs_project_url)
-                    .unwrap_or_else(|| KLIBS_URL.into());
-                host::open_url(&url)?;
-                return Ok(());
-            }
+            "refresh" => send_dependency_state(DependencyStatus::Idle, "", ""),
             "docs" => {
                 host::open_url(KLIBS_URL)?;
-                return Ok(());
+                Ok(())
             }
-            _ => return Ok(()),
+            _ => Ok(()),
         },
-        ViewEvent::Field(key, value) => {
-            // Text input must not redraw on every keystroke; a choice needs an immediate redraw.
-            match key.as_str() {
-                "query" => {
-                    storage::set(DEP_QUERY_KEY, &value)?;
-                    return Ok(());
-                }
-                "platform" => storage::set(DEP_PLATFORM_KEY, &value)?,
-                "results" => {
-                    let results = load_dependencies();
-                    match dependency_index_from_choice(&results, &value) {
-                        Some(index) => storage::set(DEP_SELECTED_KEY, &index.to_string())?,
-                        None => return Ok(()),
-                    }
-                }
-                _ => return Ok(()),
-            }
-        }
-        ViewEvent::Select(key) => {
-            if let Some(index) = dependency_index(&key) {
-                storage::set(DEP_SELECTED_KEY, &index.to_string())?;
-            }
-        }
-        ViewEvent::Expand(key) => set_node_expanded(&key, true)?,
-        ViewEvent::Collapse(key) => set_node_expanded(&key, false)?,
-        ViewEvent::Activate(key) => {
-            if let Some(index) = dependency_index(&key) {
-                storage::set(DEP_SELECTED_KEY, &index.to_string())?;
-                storage::set(DEP_MODE_KEY, "detail")?;
-            }
-        }
-        _ => return Ok(()),
+        _ => Ok(()),
     }
-    host::refresh_view(DEPENDENCY_VIEW_ID);
+}
+
+fn handle_dependency_message(text: &str) -> Result<(), Error> {
+    let message: Value =
+        serde_json::from_str(text).map_err(|err| Error::Invalid(format!("view message: {err}")))?;
+    let Some(op) = message.get("op").and_then(Value::as_str) else {
+        return Ok(());
+    };
+    match op {
+        "search" => {
+            if let Some(query) = message.get("query").and_then(Value::as_str) {
+                storage::set(DEPENDENCY_QUERY_KEY, query.trim())?;
+            }
+            if let Some(platform) = message
+                .get("platform")
+                .and_then(Value::as_str)
+                .filter(|value| PLATFORMS.contains(value))
+            {
+                storage::set(DEPENDENCY_PLATFORM_KEY, platform)?;
+            }
+            send_dependency_state(DependencyStatus::Loading, "", "")?;
+            match search_dependencies() {
+                Ok(_) => send_dependency_state(DependencyStatus::Idle, "", ""),
+                Err(err) => send_dependency_state(DependencyStatus::Error, &err.to_string(), ""),
+            }
+        }
+        "select" => {
+            set_selected_dependency(&message)?;
+            send_dependency_state(DependencyStatus::Idle, "", "")
+        }
+        "copy" => {
+            set_selected_dependency(&message)?;
+            copy_selected_dependency()?;
+            send_dependency_state(DependencyStatus::Idle, "", "copied")
+        }
+        "open" => {
+            set_selected_dependency(&message)?;
+            open_selected_dependency()?;
+            send_dependency_state(DependencyStatus::Idle, "", "")
+        }
+        "docs" => {
+            host::open_url(KLIBS_URL)?;
+            send_dependency_state(DependencyStatus::Idle, "", "")
+        }
+        "refresh" => send_dependency_state(DependencyStatus::Idle, "", ""),
+        _ => Ok(()),
+    }
+}
+
+fn set_selected_dependency(message: &Value) -> Result<(), Error> {
+    let Some(index) = message
+        .get("index")
+        .and_then(Value::as_u64)
+        .map(|value| value as usize)
+    else {
+        return Ok(());
+    };
+    if index < load_dependencies().len() {
+        storage::set(DEPENDENCY_SELECTED_KEY, &index.to_string())?;
+    }
     Ok(())
+}
+
+fn open_selected_dependency() -> Result<(), Error> {
+    let results = load_dependencies();
+    let url = resolve_dependency(&results, selected_dependency_index())
+        .map(klibs_project_url)
+        .unwrap_or_else(|| KLIBS_URL.into());
+    host::open_url(&url)
 }
 
 fn search_dependencies() -> Result<usize, Error> {
@@ -1141,11 +1205,10 @@ fn search_dependencies() -> Result<usize, Error> {
 
     let dependencies = parse_dependencies(&response.text())?;
     storage::set(
-        DEP_RESULTS_KEY,
+        DEPENDENCY_RESULTS_KEY,
         &dependencies_to_json(&dependencies).to_string(),
     )?;
-    storage::set(DEP_MODE_KEY, "form")?;
-    storage::set(DEP_SELECTED_KEY, "0")?;
+    storage::set(DEPENDENCY_SELECTED_KEY, "0")?;
 
     let channel = output_channel();
     let _ = host::output_clear(&channel);
@@ -1172,7 +1235,7 @@ fn search_dependencies() -> Result<usize, Error> {
 }
 
 fn stored_dependency_query() -> String {
-    storage::get(DEP_QUERY_KEY)
+    storage::get(DEPENDENCY_QUERY_KEY)
         .ok()
         .flatten()
         .unwrap_or_default()
@@ -1181,7 +1244,7 @@ fn stored_dependency_query() -> String {
 }
 
 fn stored_dependency_platform() -> String {
-    let platform = storage::get(DEP_PLATFORM_KEY)
+    let platform = storage::get(DEPENDENCY_PLATFORM_KEY)
         .ok()
         .flatten()
         .unwrap_or_else(|| "Any".into());
@@ -1192,24 +1255,8 @@ fn stored_dependency_platform() -> String {
     }
 }
 
-fn dependency_index(key: &str) -> Option<usize> {
-    key.strip_prefix("dep:")
-        .and_then(|value| value.parse::<usize>().ok())
-}
-
-fn dependency_choice_label(index: usize, dependency: &DependencyResult) -> String {
-    format!("{}. {}", index + 1, dependency_coordinate(dependency))
-}
-
-fn dependency_index_from_choice(dependencies: &[DependencyResult], value: &str) -> Option<usize> {
-    let (number, _) = value.split_once(". ")?;
-    let index = number.parse::<usize>().ok()?.checked_sub(1)?;
-    let dependency = dependencies.get(index)?;
-    (dependency_choice_label(index, dependency) == value).then_some(index)
-}
-
 fn selected_dependency_index() -> Option<usize> {
-    storage::get(DEP_SELECTED_KEY)
+    storage::get(DEPENDENCY_SELECTED_KEY)
         .ok()
         .flatten()
         .and_then(|value| value.parse::<usize>().ok())
@@ -1239,15 +1286,6 @@ fn copy_selected_dependency() -> Result<(), Error> {
     }
 }
 
-fn short_text(text: &str, limit: usize) -> String {
-    if text.chars().count() <= limit {
-        text.to_string()
-    } else {
-        let short: String = text.chars().take(limit.saturating_sub(1)).collect();
-        format!("{short}…")
-    }
-}
-
 fn klibs_project_url(dependency: &DependencyResult) -> String {
     let Some(path) = dependency.scm_link.strip_prefix("https://github.com/") else {
         return KLIBS_URL.into();
@@ -1264,20 +1302,6 @@ fn dependency_coordinate(dependency: &DependencyResult) -> String {
     format!(
         "{}:{}:{}",
         dependency.group_id, dependency.artifact_id, dependency.version
-    )
-}
-
-fn dependency_detail(dependency: &DependencyResult) -> String {
-    let platforms = if dependency.platforms.is_empty() {
-        "any".into()
-    } else {
-        dependency.platforms.join(", ")
-    };
-    format!(
-        "{} · {} · {}",
-        dependency_coordinate(dependency),
-        short_text(&dependency.description, 90),
-        platforms
     )
 }
 
@@ -1368,7 +1392,7 @@ fn dependencies_to_json(dependencies: &[DependencyResult]) -> Value {
 }
 
 fn load_dependencies() -> Vec<DependencyResult> {
-    let text = storage::get(DEP_RESULTS_KEY)
+    let text = storage::get(DEPENDENCY_RESULTS_KEY)
         .ok()
         .flatten()
         .unwrap_or_default();
@@ -1377,6 +1401,630 @@ fn load_dependencies() -> Vec<DependencyResult> {
     } else {
         parse_dependencies(&text).unwrap_or_default()
     }
+}
+
+fn new_template_key(template: NewTemplate) -> &'static str {
+    match template {
+        NewTemplate::ComposeKmp => "compose-kmp",
+        NewTemplate::Ktor => "ktor",
+        NewTemplate::KmpLibrary => "kmp-lib",
+        NewTemplate::JvmConsole => "jvm-cli",
+        NewTemplate::ToolchainPlugin => "toolchain-plugin",
+    }
+}
+
+fn new_template_from_key(key: &str) -> NewTemplate {
+    match key {
+        "ktor" => NewTemplate::Ktor,
+        "kmp-lib" => NewTemplate::KmpLibrary,
+        "jvm-cli" => NewTemplate::JvmConsole,
+        "toolchain-plugin" => NewTemplate::ToolchainPlugin,
+        _ => NewTemplate::ComposeKmp,
+    }
+}
+
+fn new_template_label(template: NewTemplate) -> &'static str {
+    let key = new_template_key(template);
+    NEW_TEMPLATES
+        .iter()
+        .find(|candidate| candidate.key == key)
+        .map(|candidate| candidate.label)
+        .unwrap_or("Compose Multiplatform app")
+}
+
+fn new_template_from_label(label: &str) -> Option<NewTemplate> {
+    NEW_TEMPLATES
+        .iter()
+        .find(|candidate| candidate.label == label)
+        .map(|candidate| new_template_from_key(candidate.key))
+}
+
+fn new_template_default_id(template: NewTemplate) -> &'static str {
+    match template {
+        NewTemplate::ComposeKmp => "kotlin-multiplatform-app",
+        NewTemplate::Ktor => "ktor-server",
+        NewTemplate::KmpLibrary => "kotlin-multiplatform-library",
+        NewTemplate::JvmConsole | NewTemplate::ToolchainPlugin => "jvm-cli",
+    }
+}
+
+fn stored_text(key: &str) -> String {
+    storage::get(key)
+        .ok()
+        .flatten()
+        .unwrap_or_default()
+        .trim()
+        .to_string()
+}
+
+fn stored_bool(key: &str) -> bool {
+    matches!(stored_text(key).as_str(), "1" | "true" | "True" | "TRUE")
+}
+
+fn store_bool(key: &str, value: bool) -> Result<(), Error> {
+    storage::set(key, if value { "true" } else { "false" })
+}
+
+fn new_project_visible() -> bool {
+    host::setting_bool("showNewProject").unwrap_or(false)
+}
+
+fn sync_new_project_visibility() {
+    if let Err(err) = host::set_context(
+        NEW_PROJECT_CONTEXT_KEY,
+        ContextValue::Flag(new_project_visible()),
+    ) {
+        host::log(
+            LogLevel::Warn,
+            &format!("cannot update New Project visibility: {err}"),
+        );
+    }
+}
+
+fn stored_new_template() -> NewTemplate {
+    new_template_from_key(&stored_text(NEW_TEMPLATE_KEY))
+}
+
+fn stored_new_targets() -> String {
+    let targets = stored_text(NEW_TARGETS_KEY);
+    if NEW_TARGETS.contains(&targets.as_str()) {
+        targets
+    } else {
+        NEW_TARGETS[0].into()
+    }
+}
+
+fn initialize_new_project_form(ctx: &Invocation, arg: Option<&str>) -> Result<(), Error> {
+    if let Some(template) = arg
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(new_template_from_key)
+    {
+        storage::set(NEW_TEMPLATE_KEY, new_template_key(template))?;
+        storage::set(NEW_TEMPLATE_ID_KEY, new_template_default_id(template))?;
+    }
+    if stored_text(NEW_TEMPLATE_KEY).is_empty() {
+        storage::set(NEW_TEMPLATE_KEY, new_template_key(NewTemplate::ComposeKmp))?;
+    }
+    if stored_text(NEW_TEMPLATE_ID_KEY).is_empty() {
+        storage::set(
+            NEW_TEMPLATE_ID_KEY,
+            new_template_default_id(stored_new_template()),
+        )?;
+    }
+    if stored_text(NEW_PARENT_KEY).is_empty() {
+        if let Some(project) = ctx.project() {
+            if let Ok(root) = project.root() {
+                storage::set(NEW_PARENT_KEY, &root.replace('\\', "/"))?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn render_new_project_view(ctx: &Invocation) -> Result<View, Error> {
+    initialize_new_project_form(ctx, None)?;
+    let template = stored_new_template();
+    let labels: Vec<String> = NEW_TEMPLATES
+        .iter()
+        .map(|template| template.label.to_string())
+        .collect();
+    let mut fields = vec![
+        Field::new(
+            "template",
+            "Template",
+            FieldValue::Choice(labels, new_template_label(template).into()),
+        ),
+        Field::new(
+            "name",
+            "Project name",
+            FieldValue::Text(stored_text(NEW_NAME_KEY)),
+        ),
+        Field::new(
+            "id",
+            "Project ID",
+            FieldValue::Text(stored_text(NEW_ID_KEY)),
+        ),
+        Field::new(
+            "parent",
+            "Parent directory",
+            FieldValue::Text(stored_text(NEW_PARENT_KEY)),
+        ),
+        Field::new(
+            "template-id",
+            "Fallback template ID",
+            FieldValue::Text(stored_text(NEW_TEMPLATE_ID_KEY)),
+        ),
+        Field::new(
+            "no-git",
+            "Skip Git initialization",
+            FieldValue::Checkbox(stored_bool(NEW_NO_GIT_KEY)),
+        ),
+        Field::new(
+            "no-ai",
+            "Skip AI agent configuration",
+            FieldValue::Checkbox(stored_bool(NEW_NO_AI_KEY)),
+        ),
+        Field::new(
+            "overwrite",
+            "Overwrite existing directory",
+            FieldValue::Checkbox(stored_bool(NEW_OVERWRITE_KEY)),
+        ),
+        Field::new(
+            "new-window",
+            "Open in a new window",
+            FieldValue::Checkbox(stored_bool(NEW_NEW_WINDOW_KEY)),
+        ),
+    ];
+    if template == NewTemplate::ComposeKmp {
+        let targets: Vec<String> = NEW_TARGETS.iter().map(|value| (*value).into()).collect();
+        fields.insert(
+            1,
+            Field::new(
+                "targets",
+                "KMP targets",
+                FieldValue::Choice(targets, stored_new_targets()),
+            ),
+        );
+    }
+
+    let name = stored_text(NEW_NAME_KEY);
+    let parent = stored_text(NEW_PARENT_KEY);
+    let target = if name.is_empty() || parent.is_empty() {
+        "Choose a parent directory and enter a project name".into()
+    } else {
+        format!("Project path: {}", join_path(&parent, &name))
+    };
+    let mut view = View::new(Body::Form(fields));
+    for button in new_project_toolbar() {
+        view = view.button(button);
+    }
+    Ok(view.status(&target))
+}
+
+/// Icons are names from OpenIDEA's IntelliJ New UI icon catalog.
+fn new_project_toolbar() -> Vec<Button> {
+    vec![
+        Button::new("choose-parent", "Choose parent").icon("folder-open"),
+        Button::new("create", "Create project").icon("plus"),
+        Button::new("guide", "User guide").icon("toolwindow-documentation"),
+        Button::new("plugin-guide", "Plugin guide").icon("plugin"),
+        Button::new("kmp-wizard", "KMP settings").icon("mobile"),
+        Button::new("ktor-wizard", "Ktor settings").icon("project-ktor"),
+        Button::new("back", "Back to tools").icon("arrow-left"),
+    ]
+}
+
+fn handle_new_project_view(event: ViewEvent, ctx: &Invocation) -> Result<(), Error> {
+    match event {
+        ViewEvent::Button(id) => match id.as_str() {
+            "choose-parent" => {
+                let initial = stored_text(NEW_PARENT_KEY);
+                let picked = host::pick_directory(
+                    "Select the parent directory",
+                    (!initial.is_empty()).then_some(initial.as_str()),
+                )?;
+                if let Some(path) = picked {
+                    storage::set(NEW_PARENT_KEY, &path)?;
+                }
+            }
+            "create" => return create_project(ctx).map(|_| ()),
+            "guide" => host::open_url(USER_GUIDE_URL)?,
+            "plugin-guide" => host::open_url(PLUGIN_GUIDE_URL)?,
+            "kmp-wizard" => host::open_url(KMP_WIZARD_URL)?,
+            "ktor-wizard" => host::open_url(KTOR_WIZARD_URL)?,
+            "back" => {
+                host::reveal_view(VIEW_ID)?;
+                host::refresh_view(VIEW_ID);
+                return Ok(());
+            }
+            _ => return Ok(()),
+        },
+        ViewEvent::Field(key, value) => match key.as_str() {
+            "template" => {
+                if let Some(template) = new_template_from_label(&value) {
+                    storage::set(NEW_TEMPLATE_KEY, new_template_key(template))?;
+                    storage::set(NEW_TEMPLATE_ID_KEY, new_template_default_id(template))?;
+                } else {
+                    return Ok(());
+                }
+            }
+            "targets" => {
+                if !NEW_TARGETS.contains(&value.as_str()) {
+                    return Ok(());
+                }
+                storage::set(NEW_TARGETS_KEY, &value)?;
+            }
+            "name" => storage::set(NEW_NAME_KEY, &value)?,
+            "id" => storage::set(NEW_ID_KEY, &value)?,
+            "parent" => storage::set(NEW_PARENT_KEY, &value)?,
+            "template-id" => storage::set(NEW_TEMPLATE_ID_KEY, &value)?,
+            "no-git" => store_bool(NEW_NO_GIT_KEY, value == "true")?,
+            "no-ai" => store_bool(NEW_NO_AI_KEY, value == "true")?,
+            "overwrite" => store_bool(NEW_OVERWRITE_KEY, value == "true")?,
+            "new-window" => store_bool(NEW_NEW_WINDOW_KEY, value == "true")?,
+            _ => return Ok(()),
+        },
+        _ => return Ok(()),
+    }
+    host::refresh_view(NEW_VIEW_ID);
+    Ok(())
+}
+
+fn create_project(ctx: &Invocation) -> Result<Option<String>, Error> {
+    initialize_new_project_form(ctx, None)?;
+    let template = stored_new_template();
+    let name = stored_text(NEW_NAME_KEY);
+    if !is_valid_project_name(&name) {
+        let message: &str = "Project name must be a single directory name without /, \\, or :";
+        host::notify(NotificationLevel::Warning, "New Kotlin project", message);
+        return Err(Error::Invalid(message.into()));
+    }
+    let parent = stored_text(NEW_PARENT_KEY);
+    if parent.is_empty() {
+        let message: &str = "Choose a parent directory for the new project";
+        host::notify(NotificationLevel::Warning, "New Kotlin project", message);
+        return Err(Error::Invalid(message.into()));
+    }
+    let target = join_path(&parent, &name);
+    if !is_absolute_ui_path(&target) {
+        let message: &str = "The parent directory must be an absolute path";
+        host::notify(NotificationLevel::Warning, "New Kotlin project", message);
+        return Err(Error::Invalid(message.into()));
+    }
+    let id = stored_text(NEW_ID_KEY);
+    if !is_valid_project_id(&id) {
+        let message: &str = "Project ID may only contain letters, digits, '.', '_' and '-'";
+        host::notify(NotificationLevel::Warning, "New Kotlin project", message);
+        return Err(Error::Invalid(message.into()));
+    }
+
+    let new_window = stored_bool(NEW_NEW_WINDOW_KEY);
+    if template == NewTemplate::ToolchainPlugin {
+        let project = ctx.project().ok_or_else(|| {
+            Error::NotFound("open a project before creating a Toolchain plugin".into())
+        })?;
+        write_toolchain_plugin_scaffold(&project, &target, &id)?;
+        host::open_project(&target, new_window)?;
+        let message = format!("Toolchain plugin scaffold created at {target}");
+        host::notify(NotificationLevel::Info, "New Kotlin project", &message);
+        return Ok(Some(message));
+    }
+
+    let supports_new = supports_kotlin_new();
+    let args = if supports_new {
+        new_project_args(
+            template,
+            &target,
+            &id,
+            &stored_new_targets(),
+            stored_bool(NEW_NO_GIT_KEY),
+            stored_bool(NEW_NO_AI_KEY),
+            stored_bool(NEW_OVERWRITE_KEY),
+        )
+    } else {
+        init_project_args(template, &target, &stored_text(NEW_TEMPLATE_ID_KEY))
+    };
+    run_new_project_command(&args)?;
+    host::open_project(&target, new_window)?;
+    let message = format!(
+        "{} created at {target} with {}",
+        new_template_label(template),
+        if supports_new {
+            "kotlin new"
+        } else {
+            "kotlin init"
+        }
+    );
+    host::notify(NotificationLevel::Info, "New Kotlin project", &message);
+    Ok(Some(message))
+}
+
+fn supports_kotlin_new() -> bool {
+    let command = Command::new(KOTLIN_PROGRAM).arg("new").arg("-h");
+    match host::run_command(&command, None, None) {
+        Ok(output) => output.status.unwrap_or(1) == 0 && output.stdout.contains("kotlin new"),
+        Err(err) => {
+            host::log(
+                LogLevel::Warn,
+                &format!("cannot check `kotlin new`: {err}; falling back to `kotlin init`"),
+            );
+            false
+        }
+    }
+}
+
+fn run_new_project_command(args: &[String]) -> Result<(), Error> {
+    let channel = output_channel();
+    let mut display = String::from(KOTLIN_PROGRAM);
+    for arg in args {
+        display.push(' ');
+        display.push_str(arg);
+    }
+    let _ = host::output_clear(&channel);
+    let _ = host::output_append(&channel, &format!("$ {display}\n"));
+    let task = host::begin_task("Kotlin Toolchain: New project", false);
+    task.report(0, None, Some("Creating project"));
+
+    let command = Command {
+        program: KOTLIN_PROGRAM.into(),
+        args: args.to_vec(),
+        env: Vec::new(),
+    };
+    let output = match host::run_command(&command, None, None) {
+        Ok(output) => output,
+        Err(err) => {
+            let message = format!("{err}\nInstall the Kotlin CLI: {CLI_DOCS_URL}\n");
+            let _ = host::output_append(&channel, &message);
+            host::notify(NotificationLevel::Error, "New Kotlin project", &message);
+            return Err(err);
+        }
+    };
+    let _ = host::output_append(&channel, &output.stdout);
+    if !output.stderr.is_empty() {
+        let _ = host::output_append(&channel, "\n--- stderr ---\n");
+        let _ = host::output_append(&channel, &output.stderr);
+    }
+    if let Some(code) = output.status.filter(|code| *code != 0) {
+        let message = format!("Project creation failed (exit code {code}). Output: {channel}");
+        host::notify(NotificationLevel::Error, "New Kotlin project", &message);
+        task.report(1, Some(1), Some("Failed"));
+        return Err(Error::Failed(message));
+    }
+    if reveal_output() {
+        let _ = host::output_reveal(&channel);
+    }
+    task.report(1, Some(1), Some("Done"));
+    host::log(LogLevel::Info, &display);
+    Ok(())
+}
+
+fn new_project_args(
+    template: NewTemplate,
+    target: &str,
+    id: &str,
+    targets: &str,
+    no_git: bool,
+    no_ai: bool,
+    overwrite: bool,
+) -> Vec<String> {
+    let mut args = vec!["new".into(), target.into()];
+    if !id.is_empty() {
+        args.push("--project-id".into());
+        args.push(id.into());
+    }
+    match template {
+        NewTemplate::ComposeKmp => {
+            for platform in parse_targets(targets) {
+                args.push("--target-platform".into());
+                args.push(platform.to_string());
+            }
+        }
+        NewTemplate::Ktor => args.extend(["--from-template".into(), "ktor-server".into()]),
+        NewTemplate::KmpLibrary => args.extend([
+            "--from-template".into(),
+            "kotlin-multiplatform-library".into(),
+        ]),
+        NewTemplate::JvmConsole => args.extend(["--from-template".into(), "jvm-cli".into()]),
+        NewTemplate::ToolchainPlugin => {}
+    }
+    if overwrite {
+        args.push("--overwrite".into());
+    }
+    if no_git {
+        args.push("--no-git".into());
+    }
+    if no_ai {
+        args.push("--no-ai".into());
+    }
+    args
+}
+
+fn init_project_args(template: NewTemplate, target: &str, template_id: &str) -> Vec<String> {
+    let template_id = if template_id.trim().is_empty() {
+        new_template_default_id(template)
+    } else {
+        template_id.trim()
+    };
+    vec![
+        "init".into(),
+        template_id.into(),
+        "--target-dir".into(),
+        target.into(),
+    ]
+}
+
+fn parse_targets(targets: &str) -> Vec<&str> {
+    targets
+        .split(',')
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .collect()
+}
+
+fn join_path(parent: &str, name: &str) -> String {
+    let parent = parent.trim().replace('\\', "/");
+    let parent = parent.trim_end_matches('/');
+    if parent.is_empty() {
+        name.into()
+    } else {
+        format!("{parent}/{name}")
+    }
+}
+
+fn is_absolute_ui_path(path: &str) -> bool {
+    let bytes = path.as_bytes();
+    path.len() <= 8192
+        && !path.chars().any(char::is_control)
+        && (path.starts_with('/')
+            || path.starts_with("\\\\")
+            || (bytes.first().is_some_and(u8::is_ascii_alphabetic)
+                && bytes.get(1) == Some(&b':')
+                && matches!(bytes.get(2), Some(b'/' | b'\\'))))
+}
+
+fn is_valid_project_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 120
+        && name != "."
+        && name != ".."
+        && !name
+            .chars()
+            .any(|c| c.is_control() || matches!(c, '/' | '\\' | ':') || c == '\u{0000}')
+}
+
+fn is_valid_project_id(id: &str) -> bool {
+    id.is_empty()
+        || id.len() <= 200
+            && id
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+}
+
+fn sanitize_kotlin_package(id: &str) -> String {
+    let parts: Vec<String> = id
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|part| !part.is_empty())
+        .map(|part| {
+            if part.as_bytes()[0].is_ascii_digit() {
+                format!("pkg{part}")
+            } else {
+                part.to_ascii_lowercase()
+            }
+        })
+        .collect();
+    if parts.is_empty() {
+        "com.example.plugin".into()
+    } else {
+        parts.join(".")
+    }
+}
+
+fn write_toolchain_plugin_scaffold(project: &Project, target: &str, id: &str) -> Result<(), Error> {
+    let root = project.root()?.replace('\\', "/");
+    let root = root.trim_end_matches('/').to_ascii_lowercase();
+    let prefix = format!("{root}/");
+    let normalized = target.replace('\\', "/");
+    if !normalized.to_ascii_lowercase().starts_with(&prefix) {
+        let message: &str = "The Toolchain plugin scaffold must be created inside the open project; choose another template for an arbitrary parent directory";
+        host::notify(NotificationLevel::Warning, "New Kotlin project", message);
+        return Err(Error::Invalid(message.into()));
+    }
+    let relative = normalized[prefix.len()..].trim_end_matches('/');
+    if relative.is_empty() || relative.split('/').any(|part| part == "..") {
+        return Err(Error::Invalid("invalid project path".into()));
+    }
+
+    let package = sanitize_kotlin_package(id);
+    for file in toolchain_plugin_files(&package) {
+        project.write_file(&format!("{relative}/{}", file.path), &file.contents)?;
+    }
+    Ok(())
+}
+
+fn toolchain_plugin_files(package: &str) -> Vec<ScaffoldFile> {
+    let project_yaml = "modules:\n  - app\n  - build-config\nplugins:\n  - ./build-config\n";
+    let plugin_module = "product: jvm/amper-plugin\n";
+    let plugin_yaml = r#"tasks:
+  generate:
+    action: !com.example.generateSources
+      propertiesFile: ${module.rootDir}/config.properties
+      generatedSourceDir: ${taskOutputDir}
+
+generated:
+  sources:
+    - language: kotlin
+      directory: ${tasks.generate.action.generatedSourceDir}
+"#;
+    let generate_sources = r#"package com.example
+
+import org.jetbrains.amper.plugins.*
+import java.nio.file.Path
+import java.util.*
+import kotlin.io.path.*
+
+@TaskAction
+@OptIn(ExperimentalPathApi::class)
+fun generateSources(
+    @Input propertiesFile: Path,
+    @Output generatedSourceDir: Path,
+) {
+    generatedSourceDir.deleteRecursively()
+    val outputFile = generatedSourceDir / "properties.kt"
+    if (!propertiesFile.isRegularFile()) {
+        error("The file $propertiesFile does not exist")
+    }
+    println("Generating sources")
+    val properties = propertiesFile.bufferedReader().use { reader ->
+        Properties().apply { load(reader) }
+    }.toMap()
+    outputFile.createParentDirectories()
+    val code = buildString {
+        appendLine("package com.example.generated")
+        appendLine("public object Config {")
+        for ((key, value) in properties) {
+            appendLine("    const val `$key`: String = \"$value\"")
+        }
+        appendLine("}")
+    }
+    outputFile.writeText(code)
+}
+"#;
+    let app_module = "product: jvm/app\nplugins:\n  build-config:\n    enabled: true\n";
+    let app_config = "APP_NAME=My Toolchain App\n";
+    let main_kt = format!(
+        "package {package}\n\nfun main() {{\n    println(com.example.generated.Config.APP_NAME)\n}}\n"
+    );
+    vec![
+        ScaffoldFile {
+            path: "project.yaml",
+            contents: project_yaml.into(),
+        },
+        ScaffoldFile {
+            path: "build-config/module.yaml",
+            contents: plugin_module.into(),
+        },
+        ScaffoldFile {
+            path: "build-config/plugin.yaml",
+            contents: plugin_yaml.into(),
+        },
+        ScaffoldFile {
+            path: "build-config/src/generateSources.kt",
+            contents: generate_sources.into(),
+        },
+        ScaffoldFile {
+            path: "app/module.yaml",
+            contents: app_module.into(),
+        },
+        ScaffoldFile {
+            path: "app/config.properties",
+            contents: app_config.into(),
+        },
+        ScaffoldFile {
+            path: "app/src/Main.kt",
+            contents: main_kt,
+        },
+    ]
 }
 
 register_plugin!(KotlinToolchain, views);
@@ -1627,55 +2275,187 @@ mod tests {
 
     #[test]
     fn library_modules_have_no_run_command() {
-        let library_commands: &[(&str, &str)] = module_commands("kmp/lib");
-        let app_commands: &[(&str, &str)] = module_commands("kmp/app");
+        let library_commands = module_commands("kmp/lib");
+        let app_commands = module_commands("kmp/app");
         assert!(
-            !library_commands.iter().any(|(id, _)| *id == "run"),
+            !library_commands.iter().any(|command| command.id == "run"),
             "library modules must not offer Run"
         );
         assert!(
-            app_commands.iter().any(|(id, _)| *id == "run"),
+            app_commands.iter().any(|command| command.id == "run"),
             "application modules must offer Run"
         );
     }
 
     #[test]
-    fn maps_dependency_choice_back_to_result_index() {
-        let dependencies = vec![
-            DependencyResult {
+    fn builds_modern_dependency_page_state() {
+        use openidea_plugin::mock::MockHost;
+
+        let mock = MockHost::install().with_capabilities(&["storage"]);
+        mock.set_locale("zh-CN");
+        storage::set(DEPENDENCY_QUERY_KEY, "ktor").unwrap();
+        storage::set(DEPENDENCY_PLATFORM_KEY, "JVM").unwrap();
+        storage::set(DEPENDENCY_SELECTED_KEY, "0").unwrap();
+        storage::set(
+            DEPENDENCY_RESULTS_KEY,
+            &dependencies_to_json(&vec![DependencyResult {
                 group_id: "io.ktor".into(),
                 artifact_id: "ktor-client-core".into(),
-                version: "3.0.0".into(),
-                description: String::new(),
-                platforms: Vec::new(),
-                license: String::new(),
-                scm_link: String::new(),
-            },
-            DependencyResult {
-                group_id: "org.jetbrains.compose".into(),
-                artifact_id: "runtime".into(),
-                version: "1.7.0".into(),
-                description: String::new(),
-                platforms: Vec::new(),
-                license: String::new(),
-                scm_link: String::new(),
-            },
-        ];
-        let first = dependency_choice_label(0, &dependencies[0]);
-        let second = dependency_choice_label(1, &dependencies[1]);
-        assert_eq!(first, "1. io.ktor:ktor-client-core:3.0.0");
-        assert_eq!(dependency_index_from_choice(&dependencies, &first), Some(0));
+                version: "3.4.4".into(),
+                description: "Ktor client core".into(),
+                platforms: vec!["JVM".into()],
+                license: "Apache-2.0".into(),
+                scm_link: "https://github.com/ktorio/ktor".into(),
+            }])
+            .to_string(),
+        )
+        .unwrap();
+
+        let state = dependency_view_state(DependencyStatus::Idle, "", "");
+        assert_eq!(state["type"], "state");
+        assert_eq!(state["locale"], "zh-CN");
+        assert_eq!(state["query"], "ktor");
+        assert_eq!(state["platform"], "JVM");
+        assert_eq!(state["selected"], 0);
+        assert_eq!(state["results"].as_array().map(Vec::len), Some(1));
         assert_eq!(
-            dependency_index_from_choice(&dependencies, &second),
-            Some(1)
+            state["platforms"].as_array().map(Vec::len),
+            Some(PLATFORMS.len())
         );
-        assert_eq!(
-            dependency_index_from_choice(&dependencies, "3. io.ktor:ktor-client-core:3.0.0"),
-            None
+
+        let html = dependency_page_html();
+        assert!(html.starts_with("<!doctype html>"));
+        assert!(!html.contains("__KOTLIN_TOOLCHAIN_STATE__"));
+        assert!(!html.contains("__KOTLIN_TOOLCHAIN_STYLE__"));
+        assert!(!html.contains("__KOTLIN_TOOLCHAIN_SCRIPT__"));
+        assert!(html.contains("openidea.postMessage"));
+        assert!(html.contains("openidea.onMessage"));
+        assert!(html.contains("搜索 Kotlin 依赖"));
+        assert!(html.contains("--openidea-bg-elevated"));
+        assert!(html.contains("SEARCH_DEBOUNCE_MS = 350"));
+        assert!(html.contains(
+            "setTimeout(function () { timer = null; submitSearch(false); }, SEARCH_DEBOUNCE_MS)"
+        ));
+        assert!(html.contains("addEventListener('input', function () { state.query = $('query').value; scheduleSearch(); })"));
+        assert!(html.contains("function cancelPendingSearch()"));
+        assert!(html.contains("html, body { height: 100%; }"));
+        assert!(html.contains(".app { position: fixed; inset: 0; padding: 14px;"));
+        assert!(html.contains(".workspace { flex: 1; min-height: 0;"));
+        assert!(html.contains(".results { flex: 1; min-height: 0; overflow: auto; }"));
+        assert!(!html.contains("max-height: min(58vh"));
+        assert!(!html.contains("grid-template-rows: minmax(0, 1fr) minmax(0, .7fr)"));
+        let search_box = html
+            .split("<div class=\"search-box\">")
+            .nth(1)
+            .unwrap()
+            .split("</div>")
+            .next()
+            .unwrap();
+        assert!(
+            !search_box.contains("id=\"platform\""),
+            "the platform selector must not share the search input's frame"
         );
+        assert!(html.contains("<span class=\"divider\" aria-hidden=\"true\"></span>"));
+        assert!(html.contains("<span class=\"platform-label\" id=\"platform-label\">"));
+        assert!(html.contains("class=\"platform\" id=\"platform\""));
+        assert!(html.contains("platformLabel: '支持平台'"));
+    }
+
+    #[test]
+    fn dependency_page_document_is_static_across_state_changes() {
+        use openidea_plugin::mock::MockHost;
+
+        let _mock = MockHost::install().with_capabilities(&["storage"]);
+        storage::set(DEPENDENCY_QUERY_KEY, "ktor").unwrap();
+        let before = dependency_page_html();
+        storage::set(DEPENDENCY_QUERY_KEY, "compose").unwrap();
+        storage::set(DEPENDENCY_RESULTS_KEY, "[]").unwrap();
         assert_eq!(
-            dependency_index_from_choice(&dependencies, "io.ktor:ktor-client-core:3.0.0"),
-            None
+            dependency_page_html(),
+            before,
+            "a state change must not remount the sandboxed frame"
+        );
+        assert!(!before.contains("compose"));
+    }
+
+    #[test]
+    fn render_dependency_view_delivers_state_by_message() {
+        use openidea_plugin::mock::MockHost;
+
+        let mock = MockHost::install().with_capabilities(&["storage"]);
+        render_dependency_view().unwrap();
+        let messages = mock.view_messages();
+        assert_eq!(messages.len(), 1, "the static page needs one initial state");
+        assert_eq!(messages[0].0, DEPENDENCY_VIEW_ID);
+        let state: Value = serde_json::from_str(&messages[0].1).unwrap();
+        assert_eq!(state["type"], "state");
+        assert_eq!(state["status"], "idle");
+    }
+
+    #[test]
+    fn dependency_page_select_message_updates_state() {
+        use openidea_plugin::mock::MockHost;
+
+        let mock = MockHost::install().with_capabilities(&["storage"]);
+        storage::set(
+            DEPENDENCY_RESULTS_KEY,
+            &dependencies_to_json(&vec![
+                DependencyResult {
+                    group_id: "io.ktor".into(),
+                    artifact_id: "ktor-client-core".into(),
+                    version: "3.4.4".into(),
+                    description: String::new(),
+                    platforms: Vec::new(),
+                    license: String::new(),
+                    scm_link: String::new(),
+                },
+                DependencyResult {
+                    group_id: "org.jetbrains.compose".into(),
+                    artifact_id: "runtime".into(),
+                    version: "1.9.0".into(),
+                    description: String::new(),
+                    platforms: Vec::new(),
+                    license: String::new(),
+                    scm_link: String::new(),
+                },
+            ])
+            .to_string(),
+        )
+        .unwrap();
+
+        handle_dependency_view(ViewEvent::Message(r#"{"op":"select","index":1}"#.into())).unwrap();
+
+        assert_eq!(selected_dependency_index(), Some(1));
+        let messages = mock.view_messages();
+        assert_eq!(messages.len(), 1);
+        assert_eq!(messages[0].0, DEPENDENCY_VIEW_ID);
+        let state: Value = serde_json::from_str(&messages[0].1).unwrap();
+        assert_eq!(state["type"], "state");
+        assert_eq!(state["selected"], 1);
+        assert_eq!(state["status"], "idle");
+    }
+
+    #[test]
+    fn dependency_page_reports_loading_then_search_errors() {
+        use openidea_plugin::mock::MockHost;
+
+        let mock = MockHost::install().with_capabilities(&["storage"]);
+        handle_dependency_view(ViewEvent::Message(
+            r#"{"op":"search","query":"","platform":"JVM"}"#.into(),
+        ))
+        .unwrap();
+
+        let messages = mock.view_messages();
+        assert_eq!(messages.len(), 2);
+        let loading: Value = serde_json::from_str(&messages[0].1).unwrap();
+        let error: Value = serde_json::from_str(&messages[1].1).unwrap();
+        assert_eq!(loading["status"], "loading");
+        assert_eq!(error["status"], "error");
+        assert!(
+            error["error"]
+                .as_str()
+                .unwrap()
+                .contains("Enter a library name")
         );
     }
 
@@ -1764,8 +2544,6 @@ mod tests {
                 scm_link: "https://github.com/JetBrains/compose-multiplatform".into(),
             },
         ];
-        assert_eq!(dependency_index("dep:1"), Some(1));
-        assert_eq!(dependency_index("dep:bad"), None);
         assert_eq!(
             resolve_dependency(&dependencies, Some(1))
                 .map(|dependency| dependency.artifact_id.as_str()),
@@ -1785,5 +2563,296 @@ mod tests {
             klibs_project_url(&dependencies[0]),
             "https://klibs.io/project/ktorio/ktor"
         );
+    }
+
+    #[test]
+    fn builds_kotlin_new_arguments_for_each_template() {
+        let compose = new_project_args(
+            NewTemplate::ComposeKmp,
+            "/work/app",
+            "com.example.app",
+            "android, ios, desktop, web",
+            true,
+            true,
+            true,
+        );
+        assert_eq!(
+            compose,
+            vec![
+                "new",
+                "/work/app",
+                "--project-id",
+                "com.example.app",
+                "--target-platform",
+                "android",
+                "--target-platform",
+                "ios",
+                "--target-platform",
+                "desktop",
+                "--target-platform",
+                "web",
+                "--overwrite",
+                "--no-git",
+                "--no-ai",
+            ]
+        );
+        assert_eq!(
+            new_project_args(
+                NewTemplate::Ktor,
+                "/work/server",
+                "",
+                "android, ios",
+                false,
+                false,
+                false
+            ),
+            vec!["new", "/work/server", "--from-template", "ktor-server"]
+        );
+        assert_eq!(
+            new_project_args(
+                NewTemplate::KmpLibrary,
+                "/work/shared",
+                "shared",
+                "android, ios",
+                false,
+                false,
+                false
+            ),
+            vec![
+                "new",
+                "/work/shared",
+                "--project-id",
+                "shared",
+                "--from-template",
+                "kotlin-multiplatform-library",
+            ]
+        );
+        assert_eq!(
+            new_project_args(
+                NewTemplate::JvmConsole,
+                "/work/cli",
+                "",
+                "android, ios",
+                false,
+                false,
+                false
+            ),
+            vec!["new", "/work/cli", "--from-template", "jvm-cli"]
+        );
+    }
+
+    #[test]
+    fn builds_kotlin_init_fallback_arguments() {
+        assert_eq!(
+            init_project_args(NewTemplate::Ktor, "C:/work/server", ""),
+            vec!["init", "ktor-server", "--target-dir", "C:/work/server"]
+        );
+        assert_eq!(
+            init_project_args(NewTemplate::ComposeKmp, "/work/app", "custom-template"),
+            vec!["init", "custom-template", "--target-dir", "/work/app"]
+        );
+    }
+
+    #[test]
+    fn round_trips_new_project_template_labels() {
+        for template in NEW_TEMPLATES {
+            assert_eq!(
+                new_template_label(new_template_from_key(template.key)),
+                template.label,
+                "template key {} must map back to its label",
+                template.key
+            );
+            assert_eq!(
+                new_template_from_label(template.label).map(new_template_key),
+                Some(template.key)
+            );
+        }
+    }
+
+    #[test]
+    fn new_project_toolbar_uses_distinct_known_icons() {
+        use std::collections::BTreeSet;
+
+        let buttons = new_project_toolbar();
+        let icons: Vec<&str> = buttons
+            .iter()
+            .filter_map(|button| button.icon.as_deref())
+            .collect();
+        assert_eq!(
+            icons.len(),
+            buttons.len(),
+            "every toolbar button needs an icon"
+        );
+        assert_eq!(
+            BTreeSet::from_iter(icons.iter().copied()).len(),
+            icons.len(),
+            "toolbar icons must not repeat"
+        );
+        for icon in [
+            "folder-open",
+            "plus",
+            "toolwindow-documentation",
+            "plugin",
+            "mobile",
+            "project-ktor",
+            "arrow-left",
+        ] {
+            assert!(icons.contains(&icon), "missing IntelliJ icon {icon}");
+        }
+        assert!(
+            include_str!("../plugin.toml").contains("icon = \"plus\""),
+            "the New Kotlin Project view must use a known icon"
+        );
+    }
+
+    #[test]
+    fn validates_new_project_inputs() {
+        assert!(is_valid_project_name("my-app"));
+        assert!(is_valid_project_name("My App"));
+        assert!(!is_valid_project_name(""));
+        assert!(!is_valid_project_name(".."));
+        assert!(!is_valid_project_name("apps/demo"));
+        assert!(!is_valid_project_name(r"apps\demo"));
+        assert!(is_valid_project_id("com.example.app"));
+        assert!(is_valid_project_id(""));
+        assert!(!is_valid_project_id("com example"));
+        assert_eq!(join_path("C:\\work\\apps\\", "demo"), "C:/work/apps/demo");
+        assert_eq!(join_path("/work/apps", "demo"), "/work/apps/demo");
+        assert!(is_absolute_ui_path("C:/work/demo"));
+        assert!(is_absolute_ui_path("/work/demo"));
+        assert!(!is_absolute_ui_path("work/demo"));
+        assert_eq!(
+            sanitize_kotlin_package("com.example-my_app"),
+            "com.example.my.app"
+        );
+        assert_eq!(sanitize_kotlin_package(""), "com.example.plugin");
+    }
+
+    #[test]
+    fn generates_official_toolchain_plugin_scaffold() {
+        let files = toolchain_plugin_files("com.example");
+        let paths: Vec<&str> = files.iter().map(|file| file.path).collect();
+        assert_eq!(
+            paths,
+            vec![
+                "project.yaml",
+                "build-config/module.yaml",
+                "build-config/plugin.yaml",
+                "build-config/src/generateSources.kt",
+                "app/module.yaml",
+                "app/config.properties",
+                "app/src/Main.kt",
+            ]
+        );
+        let plugin_yaml = files[2].contents.as_str();
+        assert!(!plugin_yaml.contains("product: jvm/amper-plugin"));
+        assert!(plugin_yaml.contains("action: !com.example.generateSources"));
+        assert!(plugin_yaml.contains("${tasks.generate.action.generatedSourceDir}"));
+        let plugin_module = files[1].contents.as_str();
+        assert!(plugin_module.contains("product: jvm/amper-plugin"));
+        let app_module = files[4].contents.as_str();
+        assert!(app_module.contains("build-config:"));
+        assert!(app_module.contains("enabled: true"));
+        assert!(files[6].contents.contains("package com.example"));
+    }
+
+    #[test]
+    fn creates_project_with_kotlin_new_and_opens_it() {
+        use openidea_plugin::ProcessOutput;
+        use openidea_plugin::mock::MockHost;
+
+        let mock =
+            MockHost::install().with_capabilities(&["project.read", "process:kotlin", "storage"]);
+        mock.on_process(KOTLIN_PROGRAM, |args, _| {
+            if args.first().map(String::as_str) == Some("new")
+                && args.get(1).map(String::as_str) == Some("-h")
+            {
+                return Ok(ProcessOutput {
+                    status: Some(0),
+                    stdout: "Usage: kotlin new [<options>] <project-path>".into(),
+                    stderr: String::new(),
+                });
+            }
+            Ok(ProcessOutput {
+                status: Some(0),
+                stdout: "Project created".into(),
+                stderr: String::new(),
+            })
+        });
+        storage::set(NEW_TEMPLATE_KEY, "jvm-cli").unwrap();
+        storage::set(NEW_NAME_KEY, "demo").unwrap();
+        storage::set(NEW_PARENT_KEY, "/work").unwrap();
+        storage::set(NEW_NEW_WINDOW_KEY, "true").unwrap();
+
+        let mut plugin = KotlinToolchain::default();
+        plugin
+            .run_command("create-project", &mock.invocation(), None)
+            .unwrap();
+
+        let runs = mock.process_runs();
+        assert_eq!(runs.len(), 2);
+        assert_eq!(
+            runs[1].args,
+            vec!["new", "/work/demo", "--from-template", "jvm-cli"]
+        );
+        assert_eq!(
+            mock.opened_projects(),
+            vec![("/work/demo".to_string(), true)]
+        );
+    }
+
+    #[test]
+    fn falls_back_to_kotlin_init_on_older_cli() {
+        use openidea_plugin::ProcessOutput;
+        use openidea_plugin::mock::MockHost;
+
+        let mock =
+            MockHost::install().with_capabilities(&["project.read", "process:kotlin", "storage"]);
+        mock.on_process(KOTLIN_PROGRAM, |args, _| {
+            if args.first().map(String::as_str) == Some("new") {
+                return Ok(ProcessOutput {
+                    status: Some(0),
+                    stdout: "Usage: kotlin [<options>] <command>".into(),
+                    stderr: String::new(),
+                });
+            }
+            Ok(ProcessOutput {
+                status: Some(0),
+                stdout: String::new(),
+                stderr: String::new(),
+            })
+        });
+        storage::set(NEW_TEMPLATE_KEY, "ktor").unwrap();
+        storage::set(NEW_NAME_KEY, "server").unwrap();
+        storage::set(NEW_PARENT_KEY, "/work").unwrap();
+        storage::set(NEW_TEMPLATE_ID_KEY, "ktor-server").unwrap();
+
+        let mut plugin = KotlinToolchain::default();
+        plugin
+            .run_command("create-project", &mock.invocation(), None)
+            .unwrap();
+
+        let runs = mock.process_runs();
+        assert_eq!(runs.len(), 2);
+        assert_eq!(
+            runs[1].args,
+            vec!["init", "ktor-server", "--target-dir", "/work/server"]
+        );
+    }
+
+    #[test]
+    fn new_project_action_is_hidden_unless_enabled() {
+        use openidea_plugin::mock::MockHost;
+
+        let mock = MockHost::install();
+        assert!(
+            !new_project_visible(),
+            "the New Project action must be hidden by default"
+        );
+        assert_eq!(NEW_PROJECT_CONTEXT_KEY, "newProjectVisible");
+
+        mock.set_setting("showNewProject", "true");
+        assert!(new_project_visible());
+        sync_new_project_visibility();
     }
 }
